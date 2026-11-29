@@ -1,0 +1,5 @@
+# Git post-commit hook for Firebase App Distribution
+# Installed via scripts/git-hooks/setup-git-hooks.ps1
+
+echo "📦 Git Hook: Triggering YardHop Firebase App Distribution build..."
+powershell.exe -ExecutionPolicy Bypass -File "$GIT_DIR/../scripts/distribute-app.ps1" -BuildType debug -Groups "beta-testers"

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>YardHop</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.ingram.yardhop</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+
+    <!-- Google AdMob App ID (Sample iOS ID) -->
+    <key>GADApplicationIdentifier</key>
+    <string>ca-app-pub-3940256099942544~1458002511</string>
+
+    <!-- App Tracking Transparency Prompt Description -->
+    <key>NSUserTrackingUsageDescription</key>
+    <string>YardHop uses your advertising identifier to show relevant neighborhood deals and sponsors.</string>
+
+    <!-- Location Permission for Map -->
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>YardHop uses your location to show garage sales and calculate hop route navigation in your neighborhood.</string>
+
+    <!-- Photo and Camera for Listing Photos -->
+    <key>NSCameraUsageDescription</key>
+    <string>Take photos of items to showcase in your garage sale listing.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Select photos of items to include in your yard sale post.</string>
+
+    <!-- SKAdNetwork Identifiers for AdMob Mediation -->
+    <key>SKAdNetworkItems</key>
+    <array>
+        <dict>
+            <key>SKAdNetworkIdentifier</key>
+            <string>cstr6suwn9.skadnetwork</string>
+        </dict>
+        <dict>
+            <key>SKAdNetworkIdentifier</key>
+            <string>4fzdc2evr5.skadnetwork</string>
+        </dict>
+        <dict>
+            <key>SKAdNetworkIdentifier</key>
+            <string>2fnua5tdw4.skadnetwork</string>
+        </dict>
+        <dict>
+            <key>SKAdNetworkIdentifier</key>
+            <string>ydx93a7ass.skadnetwork</string>
+        </dict>
+    </array>
+</dict>
+</plist>

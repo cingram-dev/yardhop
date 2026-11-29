@@ -1,0 +1,40 @@
+{
+  "name": "Lawn & Gold Neighborhood Market",
+  "version": "1.0.0",
+  "colors": {
+    "primary": "#10B981",
+    "primaryDark": "#006C49",
+    "primaryLight": "#ECFDF5",
+    "secondary": "#F59E0B",
+    "secondaryDark": "#855300",
+    "secondaryLight": "#FEF3C7",
+    "tertiary": "#3B82F6",
+    "background": "#FAFAFA",
+    "surface": "#FFFFFF",
+    "surfaceAlt": "#F8FAFC",
+    "textPrimary": "#0F172A",
+    "textSecondary": "#475569",
+    "textMuted": "#94A3B8",
+    "border": "#E2E8F0",
+    "error": "#EF4444",
+    "success": "#10B981"
+  },
+  "typography": {
+    "fontFamilyHeading": "Plus Jakarta Sans, sans-serif",
+    "fontFamilyBody": "Inter, sans-serif"
+  },
+  "badges": {
+    "cash": {
+      "bg": "#ECFDF5",
+      "text": "#047857"
+    },
+    "venmo": {
+      "bg": "#EFF6FF",
+      "text": "#1D4ED8"
+    },
+    "zelle": {
+      "bg": "#F5F3FF",
+      "text": "#6D28D9"
+    }
+  }
+}

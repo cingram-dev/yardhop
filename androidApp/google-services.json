@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "875983604396",
+    "project_id": "garage-sales-3202d",
+    "storage_bucket": "garage-sales-3202d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:875983604396:android:0fb44710638bef7895ad09",
+        "android_client_info": {
+          "package_name": "com.ingram.yardhop"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBaErv531akehH1utHNJbLoBil1jK2ctY8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

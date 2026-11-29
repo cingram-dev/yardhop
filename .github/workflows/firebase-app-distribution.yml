@@ -1,0 +1,91 @@
+name: Firebase App Distribution
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - 'release/**'
+    paths-ignore:
+      - '**.md'
+      - 'marketing/**'
+      - 'play-assets/**'
+      - 'apple-assets/**'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'Custom Release Notes for Testers'
+        required: false
+        default: 'Automated pre-release build'
+      testers_group:
+        description: 'Tester group alias in Firebase Console'
+        required: false
+        default: 'beta-testers'
+
+concurrency:
+  group: app-distribution-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-distribute:
+    name: Build & Distribute Android App
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Make Gradlew Executable
+        run: chmod +x ./gradlew
+
+      - name: Extract Commit Release Notes
+        id: notes
+        run: |
+          if [ -n "${{ github.event.inputs.release_notes }}" ]; then
+            echo "RELEASE_NOTES<<EOF" >> $GITHUB_ENV
+            echo "${{ github.event.inputs.release_notes }}" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+          else
+            LATEST_MSG=$(git log -1 --pretty=format:"%s (%h)")
+            AUTHOR=$(git log -1 --pretty=format:"%an")
+            echo "RELEASE_NOTES<<EOF" >> $GITHUB_ENV
+            echo "YardHop Pre-Release" >> $GITHUB_ENV
+            echo "Change: $LATEST_MSG" >> $GITHUB_ENV
+            echo "Author: $AUTHOR" >> $GITHUB_ENV
+            echo "Branch: ${{ github.ref_name }}" >> $GITHUB_ENV
+            echo "Build Date: $(date -u '+%Y-%m-%d %H:%M UTC')" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+          fi
+
+      - name: Build Android APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Distribute to Firebase App Distribution
+        uses: wzieba/Firebase-Distribution-Github-Action@v1
+        with:
+          appId: ${{ secrets.FIREBASE_APP_ID || '1:875983604396:android:0fb44710638bef7895ad09' }}
+          serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_CREDENTIAL }}
+          token: ${{ secrets.FIREBASE_TOKEN }}
+          groups: ${{ github.event.inputs.testers_group || secrets.FIREBASE_TESTERS_GROUP || 'beta-testers' }}
+          file: androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          releaseNotes: ${{ env.RELEASE_NOTES }}
+
+      - name: Upload APK Build Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: yardhop-debug-apk
+          path: androidApp/build/outputs/apk/debug/*.apk
+          retention-days: 14
