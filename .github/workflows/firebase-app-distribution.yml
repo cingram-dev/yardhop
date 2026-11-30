@@ -79,6 +79,7 @@ jobs:
           serviceCredentialsFileContent: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_CREDENTIAL }}
           token: ${{ secrets.FIREBASE_TOKEN }}
           groups: ${{ github.event.inputs.testers_group || secrets.FIREBASE_TESTERS_GROUP || 'beta-testers' }}
+          testers: chr1st3nd0@gmail.com, marchelle.ingram@gmail.com
           file: androidApp/build/outputs/apk/debug/androidApp-debug.apk
           releaseNotes: ${{ env.RELEASE_NOTES }}
 

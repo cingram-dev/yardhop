@@ -88,6 +88,7 @@ try {
         --app $AppId `
         --project $FirebaseProject `
         --groups $Groups `
+        --testers "chr1st3nd0@gmail.com, marchelle.ingram@gmail.com" `
         --release-notes $ReleaseNotes
 
     if ($LASTEXITCODE -eq 0) {
