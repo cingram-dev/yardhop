@@ -1,12 +1,9 @@
 package com.ingram.yardhop.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,38 +14,56 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ingram.yardhop.location.LocationHelper
+import com.ingram.yardhop.location.UserCoordinates
+import com.ingram.yardhop.ui.state.SaleListing
+import com.ingram.yardhop.ui.state.SampleSalesFactory
 import com.ingram.yardhop.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PostSaleScreen(
+    userLocation: UserCoordinates?,
+    hasLocationPermission: Boolean,
+    onRequestLocationPermission: () -> Unit,
     onDismiss: () -> Unit,
-    onSalePublished: () -> Unit
+    onSalePublished: (SaleListing) -> Unit
 ) {
-    var title by remember { mutableStateOf("The Henderson Multi-Family Lawn Bonanza") }
-    var address by remember { mutableStateOf("742 Evergreen Terrace (Driveway & Lawn)") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var title by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var hours by remember { mutableStateOf("Sat 8:00 AM – 2:00 PM") }
     var earlyBirds by remember { mutableStateOf(true) }
-    var venmoHandle by remember { mutableStateOf("@hendersale") }
-    var hostNote by remember { mutableStateOf("Free cold lemonade for early birds! Also offering bulk deals on records.") }
+    var venmoHandle by remember { mutableStateOf("") }
+    var hostNote by remember { mutableStateOf("") }
+    var isLocatingAddress by remember { mutableStateOf(false) }
 
     var selectedCategories by remember {
-        mutableStateOf(setOf("🪑 Furniture", "🔧 Tools & Hardware", "🧸 Baby & Toys", "👕 Vintage & Clothes", "🏺 Antiques"))
+        mutableStateOf(setOf("🪑 Furniture", "🔧 Tools & Hardware"))
     }
 
     var cashAccepted by remember { mutableStateOf(true) }
     var venmoAccepted by remember { mutableStateOf(true) }
-    var zelleAccepted by remember { mutableStateOf(true) }
+    var zelleAccepted by remember { mutableStateOf(false) }
 
-    var showSuccessDialog by remember { mutableStateOf(false) }
+    var publishedSale by remember { mutableStateOf<SaleListing?>(null) }
 
-    if (showSuccessDialog) {
+    if (publishedSale != null) {
         AlertDialog(
             onDismissRequest = {
-                showSuccessDialog = false
-                onSalePublished()
+                val sale = publishedSale!!
+                publishedSale = null
+                onSalePublished(sale)
             },
             icon = {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(48.dp))
@@ -57,13 +72,14 @@ fun PostSaleScreen(
                 Text("Sale Published! 🎉", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
             },
             text = {
-                Text("Your garage sale is now live on the YardHop neighborhood map! Nearby shoppers have been notified.", fontSize = 14.sp)
+                Text("Your garage sale pin is now live on the YardHop map! Tap below to view it on the map.", fontSize = 14.sp)
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showSuccessDialog = false
-                        onSalePublished()
+                        val sale = publishedSale!!
+                        publishedSale = null
+                        onSalePublished(sale)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
                 ) {
@@ -79,7 +95,7 @@ fun PostSaleScreen(
                 title = {
                     Column {
                         Text("Post a Garage Sale", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("Step 1 of 3: Details & Time", fontSize = 12.sp, color = TextMuted)
+                        Text("Pin your sale live on the map", fontSize = 12.sp, color = TextMuted)
                     }
                 },
                 navigationIcon = {
@@ -103,7 +119,43 @@ fun PostSaleScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Button(
-                        onClick = { showSuccessDialog = true },
+                        onClick = {
+                            scope.launch {
+                                val resolvedCoords = if (address.isNotBlank()) {
+                                    withContext(Dispatchers.IO) {
+                                        LocationHelper.geocodeAddress(context, address)
+                                    }
+                                } else {
+                                    null
+                                } ?: userLocation ?: SampleSalesFactory.DefaultCenter
+
+                                val payments = buildList {
+                                    if (cashAccepted) add("Cash")
+                                    if (venmoAccepted) add("Venmo")
+                                    if (zelleAccepted) add("Zelle")
+                                }.ifEmpty { listOf("Cash") }
+
+                                val cleanCategories = selectedCategories.map { it.substringAfter(" ") } + listOf("Today")
+
+                                publishedSale = SaleListing(
+                                    id = UUID.randomUUID().toString(),
+                                    title = title.ifBlank { "Neighborhood Yard Sale" },
+                                    address = address.ifBlank { "Current GPS Location" },
+                                    hours = hours,
+                                    status = "Open Now",
+                                    categories = cleanCategories,
+                                    highlights = hostNote.ifBlank {
+                                        if (earlyBirds) "Early birds welcome! Great neighborhood deals."
+                                        else "Stop by for great weekend finds!"
+                                    },
+                                    tagPrice = "NEW Sale",
+                                    payments = payments,
+                                    latitude = resolvedCoords.latitude,
+                                    longitude = resolvedCoords.longitude,
+                                    isUserPosted = true
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
@@ -127,7 +179,6 @@ fun PostSaleScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Neighborhood reach banner
             Surface(
                 color = EmeraldLight,
                 shape = RoundedCornerShape(12.dp),
@@ -159,6 +210,7 @@ fun PostSaleScreen(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
+                        placeholder = { Text("e.g., Saturday Morning Lawn Sale") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
@@ -175,36 +227,13 @@ fun PostSaleScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Dates & Operating Hours", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Sat, Jun 14", "Sun, Jun 15", "+ Add Friday").forEachIndexed { idx, day ->
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (idx < 2) EmeraldPrimary else CanvasBg,
-                                border = if (idx < 2) null else androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-                            ) {
-                                Text(
-                                    text = day,
-                                    color = if (idx < 2) SurfaceWhite else TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
+                    OutlinedTextField(
+                        value = hours,
+                        onValueChange = { hours = it },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Hours: 8:00 AM – 2:00 PM", fontSize = 13.sp, color = TextSecondary)
-                        Surface(color = CanvasBg, shape = RoundedCornerShape(8.dp), border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)) {
-                            Text("Morning Preset", fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                        }
-                    }
-
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -223,26 +252,67 @@ fun PostSaleScreen(
                 }
             }
 
-            // Section 3: Location
+            // Section 3: Location with Real GPS Auto-Fill
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                 shape = RoundedCornerShape(16.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Location *", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Location *", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        TextButton(
+                            onClick = {
+                                if (!hasLocationPermission) {
+                                    onRequestLocationPermission()
+                                } else {
+                                    isLocatingAddress = true
+                                    LocationHelper.fetchCurrentLocation(
+                                        context = context,
+                                        onLocationReceived = { coords ->
+                                            scope.launch {
+                                                val resolved = withContext(Dispatchers.IO) {
+                                                    LocationHelper.reverseGeocode(context, coords.latitude, coords.longitude)
+                                                }
+                                                address = resolved ?: "${String.format("%.4f", coords.latitude)}, ${String.format("%.4f", coords.longitude)}"
+                                                isLocatingAddress = false
+                                            }
+                                        },
+                                        onLocationUnavailable = {
+                                            isLocatingAddress = false
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.MyLocation, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                if (isLocatingAddress) "Locating..." else "Use My Location",
+                                color = EmeraldDark,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = address,
                         onValueChange = { address = it },
+                        placeholder = { Text("Enter street address or tap Use My Location") },
                         modifier = Modifier.fillMaxWidth(),
                         leadingIcon = { Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary) },
                         shape = RoundedCornerShape(12.dp)
                     )
-                    Text("📍 Exact driveway & lawn entrance shown on map", fontSize = 11.sp, color = TextMuted)
+                    Text("📍 Your pin will drop directly onto the live interactive map", fontSize = 11.sp, color = TextMuted)
                 }
             }
 
-            // Section 4: What are you selling?
+            // Section 4: Categories
             val categories = listOf(
                 "🪑 Furniture", "🔧 Tools & Hardware", "🧸 Baby & Toys",
                 "👕 Vintage & Clothes", "🏺 Antiques", "📚 Books", "🪴 Plants", "🚴 Bikes"
@@ -254,8 +324,6 @@ fun PostSaleScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("What are you selling?", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text("Select all categories that apply:", fontSize = 12.sp, color = TextMuted)
-
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         categories.chunked(2).forEach { rowItems ->
                             Row(
@@ -280,8 +348,7 @@ fun PostSaleScreen(
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 cat,
@@ -320,7 +387,8 @@ fun PostSaleScreen(
                         OutlinedTextField(
                             value = venmoHandle,
                             onValueChange = { venmoHandle = it },
-                            label = { Text("Venmo Handle") },
+                            label = { Text("Venmo Handle (Optional)") },
+                            placeholder = { Text("@yourhandle") },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         )
@@ -339,9 +407,10 @@ fun PostSaleScreen(
                     OutlinedTextField(
                         value = hostNote,
                         onValueChange = { hostNote = it },
+                        placeholder = { Text("Highlight key items, parking tips, or bundle deals...") },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(80.dp),
+                            .height(84.dp),
                         shape = RoundedCornerShape(12.dp)
                     )
                 }

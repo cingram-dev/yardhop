@@ -13,8 +13,8 @@ android {
         applicationId = "com.ingram.yardhop"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -55,8 +55,10 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     
-    // AdMob Ads SDK
+    // AdMob Ads SDK & Location / Interactive Map
     implementation(libs.play.services.ads)
+    implementation(libs.play.services.location)
+    implementation(libs.osmdroid.android)
 
     // Firebase
     implementation(platform(libs.firebase.bom))
