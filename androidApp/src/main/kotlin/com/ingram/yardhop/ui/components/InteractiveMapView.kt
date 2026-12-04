@@ -126,9 +126,13 @@ fun InteractiveMapView(
                 mapView.controller.zoomTo(nextZoom, 250L)
             }
 
-            // 3. Manage live GPS blue dot overlay
+            // 3. Manage live GPS blue dot overlay (replaces osmdroid's default white arrow)
             if (hasLocationPermission && myLocationOverlayRef.value == null) {
+                val blueDot = createBlueLocationDotBitmap(context)
                 val locationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(context), mapView).apply {
+                    setDirectionArrow(blueDot, blueDot)
+                    setPersonAnchor(0.5f, 0.5f)
+                    setDirectionAnchor(0.5f, 0.5f)
                     enableMyLocation()
                     isDrawAccuracyEnabled = true
                 }
@@ -245,4 +249,36 @@ private fun createPriceTagDrawable(
     canvas.drawText(label, textX, textY, textPaint)
 
     return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createBlueLocationDotBitmap(context: Context): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val sizePx = (36f * density).toInt().coerceAtLeast(36)
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = sizePx / 2f
+
+    // Soft translucent blue outer halo
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(60, 37, 99, 235)
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(center, center, 16f * density, haloPaint)
+
+    // Crisp white border ring with subtle shadow
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+        setShadowLayer(2.5f * density, 0f, 1f * density, Color.argb(95, 15, 23, 42))
+    }
+    canvas.drawCircle(center, center, 9.5f * density, borderPaint)
+
+    // Vibrant GPS blue center dot
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#2563EB")
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(center, center, 6.8f * density, dotPaint)
+
+    return bitmap
 }
