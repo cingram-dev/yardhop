@@ -3,8 +3,12 @@ package com.ingram.yardhop.ui.components
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
@@ -39,27 +43,15 @@ fun InteractiveMapView(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Configure OSMDroid safely using internal app cacheDir (no external storage permissions needed)
-    LaunchedEffect(Unit) {
-        val cfg = Configuration.getInstance()
-        cfg.userAgentValue = "YardHop/${context.packageName}"
-        val basePath = File(context.cacheDir, "osmdroid")
-        val tileCache = File(basePath, "tiles")
-        if (!tileCache.exists()) tileCache.mkdirs()
-        cfg.osmdroidBasePath = basePath
-        cfg.osmdroidTileCache = tileCache
-    }
-
     val mapViewRef = remember { mutableStateOf<MapView?>(null) }
     val myLocationOverlayRef = remember { mutableStateOf<MyLocationNewOverlay?>(null) }
     val lastRecenterTrigger = remember { mutableStateOf(0) }
     val lastZoomTrigger = remember { mutableStateOf(0) }
+    val lastOverlaySignature = remember { mutableStateOf<Triple<List<SaleListing>, String?, Boolean>?>(null) }
 
-    // Keep latest callbacks accessible inside AndroidView listeners
     val latestOnSaleSelected by rememberUpdatedState(onSaleSelected)
     val latestOnMapBackgroundTapped by rememberUpdatedState(onMapBackgroundTapped)
 
-    // Lifecycle management for MapView
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -85,7 +77,7 @@ fun InteractiveMapView(
     }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.clipToBounds(),
         factory = { ctx ->
             val cfg = Configuration.getInstance()
             cfg.userAgentValue = "YardHop/${ctx.packageName}"
@@ -95,20 +87,36 @@ fun InteractiveMapView(
             cfg.osmdroidBasePath = basePath
             cfg.osmdroidTileCache = tileCache
 
-            MapView(ctx).apply {
-                setTileSource(TileSourceFactory.MAPNIK)
-                setMultiTouchControls(true)
-                isTilesScaledToDpi = true
-                zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                minZoomLevel = 4.0
-                maxZoomLevel = 20.0
-                controller.setZoom(14.5)
-                controller.setCenter(GeoPoint(cameraTarget.latitude, cameraTarget.longitude))
+            // Wrap MapView in a strictly clipped FrameLayout so panned tiles NEVER bleed over top/bottom Compose bars
+            FrameLayout(ctx).apply {
+                clipChildren = true
+                clipToPadding = true
+                outlineProvider = ViewOutlineProvider.BOUNDS
+                clipToOutline = true
 
-                mapViewRef.value = this
+                val map = MapView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    clipChildren = true
+                    clipToPadding = true
+                    setTileSource(TileSourceFactory.MAPNIK)
+                    setMultiTouchControls(true)
+                    isTilesScaledToDpi = true
+                    zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                    minZoomLevel = 4.0
+                    maxZoomLevel = 20.0
+                    controller.setZoom(14.5)
+                    controller.setCenter(GeoPoint(cameraTarget.latitude, cameraTarget.longitude))
+                }
+                addView(map)
+                mapViewRef.value = map
             }
         },
-        update = { mapView ->
+        update = { container ->
+            val mapView = mapViewRef.value ?: return@AndroidView
+
             // 1. Handle recenter requests (GPS fix arrived or "Near Me" button tapped)
             if (recenterTrigger != lastRecenterTrigger.value) {
                 lastRecenterTrigger.value = recenterTrigger
@@ -126,61 +134,68 @@ fun InteractiveMapView(
                 mapView.controller.zoomTo(nextZoom, 250L)
             }
 
-            // 3. Manage live GPS blue dot overlay (replaces osmdroid's default white arrow)
-            if (hasLocationPermission && myLocationOverlayRef.value == null) {
-                val blueDot = createBlueLocationDotBitmap(context)
-                val locationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(context), mapView).apply {
-                    setDirectionArrow(blueDot, blueDot)
-                    setPersonAnchor(0.5f, 0.5f)
-                    setDirectionAnchor(0.5f, 0.5f)
-                    enableMyLocation()
-                    isDrawAccuracyEnabled = true
-                }
-                myLocationOverlayRef.value = locationOverlay
-            } else if (!hasLocationPermission && myLocationOverlayRef.value != null) {
-                myLocationOverlayRef.value?.disableMyLocation()
-                myLocationOverlayRef.value = null
-            }
+            // 3. Only rebuild overlays when sales, selected pin, or location permission actually changes
+            //    (prevents map flicker/popping during sheet drags or unrelated UI recompositions)
+            val currentSignature = Triple(sales, selectedSaleId, hasLocationPermission)
+            if (lastOverlaySignature.value != currentSignature) {
+                lastOverlaySignature.value = currentSignature
 
-            // 4. Rebuild overlays cleanly (tap listener + blue dot + price-tag markers)
-            mapView.overlays.clear()
-
-            // Tap background handler
-            mapView.overlays.add(
-                MapEventsOverlay(object : MapEventsReceiver {
-                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                        latestOnMapBackgroundTapped()
-                        return false
+                if (hasLocationPermission && myLocationOverlayRef.value == null) {
+                    val blueDot = createBlueLocationDotBitmap(context)
+                    val locationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(context), mapView).apply {
+                        setPersonIcon(blueDot)
+                        setDirectionIcon(blueDot)
+                        setPersonAnchor(0.5f, 0.5f)
+                        setDirectionAnchor(0.5f, 0.5f)
+                        enableMyLocation()
+                        isDrawAccuracyEnabled = true
                     }
-
-                    override fun longPressHelper(p: GeoPoint?): Boolean = false
-                })
-            )
-
-            // User blue location dot
-            myLocationOverlayRef.value?.let { overlay ->
-                mapView.overlays.add(overlay)
-            }
-
-            // Sale price-tag markers
-            sales.forEach { sale ->
-                val isSelected = sale.id == selectedSaleId
-                val marker = Marker(mapView).apply {
-                    position = GeoPoint(sale.latitude, sale.longitude)
-                    title = sale.title
-                    snippet = sale.tagPrice
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    icon = createPriceTagDrawable(context, sale.tagPrice, isSelected)
-                    setOnMarkerClickListener { _, _ ->
-                        latestOnSaleSelected(sale)
-                        mapView.controller.animateTo(GeoPoint(sale.latitude, sale.longitude), mapView.zoomLevelDouble.coerceAtLeast(15.0), 400L)
-                        true
-                    }
+                    myLocationOverlayRef.value = locationOverlay
+                } else if (!hasLocationPermission && myLocationOverlayRef.value != null) {
+                    myLocationOverlayRef.value?.disableMyLocation()
+                    myLocationOverlayRef.value = null
                 }
-                mapView.overlays.add(marker)
-            }
 
-            mapView.invalidate()
+                mapView.overlays.clear()
+
+                mapView.overlays.add(
+                    MapEventsOverlay(object : MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                            latestOnMapBackgroundTapped()
+                            return false
+                        }
+
+                        override fun longPressHelper(p: GeoPoint?): Boolean = false
+                    })
+                )
+
+                myLocationOverlayRef.value?.let { overlay ->
+                    mapView.overlays.add(overlay)
+                }
+
+                sales.forEach { sale ->
+                    val isSelected = sale.id == selectedSaleId
+                    val marker = Marker(mapView).apply {
+                        position = GeoPoint(sale.latitude, sale.longitude)
+                        title = sale.title
+                        snippet = sale.tagPrice
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        icon = createPriceTagDrawable(context, sale.tagPrice, isSelected)
+                        setOnMarkerClickListener { _, _ ->
+                            latestOnSaleSelected(sale)
+                            mapView.controller.animateTo(
+                                GeoPoint(sale.latitude, sale.longitude),
+                                mapView.zoomLevelDouble.coerceAtLeast(15.0),
+                                400L
+                            )
+                            true
+                        }
+                    }
+                    mapView.overlays.add(marker)
+                }
+
+                mapView.invalidate()
+            }
         }
     )
 }
@@ -229,11 +244,9 @@ private fun createPriceTagDrawable(
     val rect = RectF(shadowPad, shadowPad, shadowPad + pillWidth, shadowPad + pillHeight)
     val radius = pillHeight / 2f
 
-    // Draw pill background
     canvas.drawRoundRect(rect, radius, radius, fillPaint)
     canvas.drawRoundRect(rect, radius, radius, strokePaint)
 
-    // Draw small pointer triangle at bottom center
     val centerX = totalWidth / 2f
     val pointerPath = Path().apply {
         moveTo(centerX - 6f * density, rect.bottom - 1f * density)
@@ -243,7 +256,6 @@ private fun createPriceTagDrawable(
     }
     canvas.drawPath(pointerPath, fillPaint)
 
-    // Draw text centered in pill
     val textX = rect.left + (rect.width() - textBounds.width()) / 2f - textBounds.left
     val textY = rect.top + (rect.height() + textBounds.height()) / 2f - textBounds.bottom
     canvas.drawText(label, textX, textY, textPaint)
@@ -258,14 +270,12 @@ private fun createBlueLocationDotBitmap(context: Context): Bitmap {
     val canvas = Canvas(bitmap)
     val center = sizePx / 2f
 
-    // Soft translucent blue outer halo
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(60, 37, 99, 235)
         style = Paint.Style.FILL
     }
     canvas.drawCircle(center, center, 16f * density, haloPaint)
 
-    // Crisp white border ring with subtle shadow
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.FILL
@@ -273,7 +283,6 @@ private fun createBlueLocationDotBitmap(context: Context): Bitmap {
     }
     canvas.drawCircle(center, center, 9.5f * density, borderPaint)
 
-    // Vibrant GPS blue center dot
     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#2563EB")
         style = Paint.Style.FILL
