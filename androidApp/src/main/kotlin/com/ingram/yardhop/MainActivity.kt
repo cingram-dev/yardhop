@@ -181,6 +181,11 @@ fun YardHopMainApp() {
                         onRequestLocationPermission = requestLocationPermission,
                         onRecenterOnUser = refreshUserLocation,
                         onSaleSelected = { sale -> selectedSaleId = sale.id },
+                        onFocusSaleOnMap = { sale ->
+                            selectedSaleId = sale.id
+                            cameraTarget = UserCoordinates(sale.latitude, sale.longitude)
+                            recenterTrigger += 1
+                        },
                         onToggleSave = { id ->
                             savedIds = if (savedIds.contains(id)) savedIds - id else savedIds + id
                         },

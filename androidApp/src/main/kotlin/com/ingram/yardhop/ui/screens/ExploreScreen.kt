@@ -1,5 +1,7 @@
 package com.ingram.yardhop.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -11,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +29,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +51,11 @@ private enum class SheetState {
     HIDDEN
 }
 
+private enum class ExploreViewMode {
+    MAP,
+    LIST
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
@@ -59,15 +69,19 @@ fun ExploreScreen(
     onRequestLocationPermission: () -> Unit,
     onRecenterOnUser: () -> Unit,
     onSaleSelected: (SaleListing) -> Unit,
+    onFocusSaleOnMap: (SaleListing) -> Unit,
     onToggleSave: (String) -> Unit,
     onNavigateToRoute: () -> Unit,
     onNavigateToPost: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
+    var viewMode by remember { mutableStateOf(ExploreViewMode.MAP) }
+    var sortByNearest by remember { mutableStateOf(true) }
     var sheetState by remember { mutableStateOf(SheetState.EXPANDED) }
     var zoomDeltaTrigger by remember { mutableStateOf(0 to 0.0) }
 
@@ -98,7 +112,6 @@ fun ExploreScreen(
         }
     }
 
-    // Keep sheet anchored cleanly if content height changes while resting in COLLAPSED or HIDDEN
     LaunchedEffect(fullSheetHeightPx, peekHeaderHeightPx) {
         if (!isDraggingSheet && fullSheetHeightPx > 0f && sheetState != SheetState.EXPANDED) {
             sheetOffsetY.snapTo(targetYFor(sheetState))
@@ -116,8 +129,8 @@ fun ExploreScreen(
         "Under $10"
     )
 
-    val filteredSales = remember(sales, searchQuery, selectedFilter) {
-        sales.filter { sale ->
+    val filteredSales = remember(sales, searchQuery, selectedFilter, sortByNearest, userLocation) {
+        val matching = sales.filter { sale ->
             val matchesQuery = searchQuery.isBlank() ||
                 sale.title.contains(searchQuery, ignoreCase = true) ||
                 sale.address.contains(searchQuery, ignoreCase = true) ||
@@ -130,6 +143,14 @@ fun ExploreScreen(
 
             matchesQuery && matchesFilter
         }
+
+        if (sortByNearest && userLocation != null) {
+            matching.sortedBy {
+                LocationHelper.distanceMiles(userLocation.latitude, userLocation.longitude, it.latitude, it.longitude)
+            }
+        } else {
+            matching
+        }
     }
 
     val selectedSale = filteredSales.firstOrNull { it.id == selectedSaleId }
@@ -141,7 +162,7 @@ fun ExploreScreen(
             .fillMaxSize()
             .background(CanvasBg)
     ) {
-        // 1. Top Search Bar & Filter Chips — strictly layered above the map with zIndex(10f)
+        // 1. Top Search Bar, Map/List Switcher & Filter Chips
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -152,48 +173,83 @@ fun ExploreScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    placeholder = {
-                        Text(
-                            "Search items, streets, or estates...",
-                            fontSize = 14.sp,
-                            color = TextMuted
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = EmeraldPrimary
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    Icons.Default.Clear,
-                                    contentDescription = "Clear search",
-                                    tint = TextSecondary
-                                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        placeholder = {
+                            Text(
+                                "Search sales or items...",
+                                fontSize = 13.sp,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        Icons.Default.Clear,
+                                        contentDescription = "Clear search",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = CanvasBg,
+                            unfocusedContainerColor = CanvasBg,
+                            unfocusedBorderColor = BorderStroke,
+                            focusedBorderColor = EmeraldPrimary
+                        ),
+                        singleLine = true
+                    )
+
+                    // Segmented Map / List Toggle Pill
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = CanvasBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ViewModePill(
+                                label = "Map",
+                                icon = Icons.Default.Map,
+                                selected = viewMode == ExploreViewMode.MAP,
+                                onClick = { viewMode = ExploreViewMode.MAP }
+                            )
+                            ViewModePill(
+                                label = "List",
+                                icon = Icons.Default.ViewList,
+                                selected = viewMode == ExploreViewMode.LIST,
+                                onClick = { viewMode = ExploreViewMode.LIST }
+                            )
                         }
-                    },
-                    shape = RoundedCornerShape(25.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CanvasBg,
-                        unfocusedContainerColor = CanvasBg,
-                        unfocusedBorderColor = BorderStroke,
-                        focusedBorderColor = EmeraldPrimary
-                    ),
-                    singleLine = true
-                )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -227,466 +283,785 @@ fun ExploreScreen(
             }
         }
 
-        // 2. Clipped Map Area with Floating Controls & Continuous Draggable Bottom Sheet
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clipToBounds()
-                .zIndex(0f)
-        ) {
-            InteractiveMapView(
+        // 2. Content Area: Either Interactive Map View OR Rich List View
+        if (viewMode == ExploreViewMode.LIST) {
+            ExploreListView(
                 sales = filteredSales,
-                selectedSaleId = selectedSale?.id,
-                cameraTarget = cameraTarget,
-                recenterTrigger = recenterTrigger,
-                zoomDeltaTrigger = zoomDeltaTrigger,
+                savedIds = savedIds,
+                userLocation = userLocation,
                 hasLocationPermission = hasLocationPermission,
-                onSaleSelected = { sale ->
-                    onSaleSelected(sale)
+                sortByNearest = sortByNearest,
+                onToggleSort = { sortByNearest = !sortByNearest },
+                onRequestLocationPermission = onRequestLocationPermission,
+                onToggleSave = onToggleSave,
+                onViewOnMap = { sale ->
+                    onFocusSaleOnMap(sale)
+                    viewMode = ExploreViewMode.MAP
                     animateSheetTo(SheetState.EXPANDED)
                 },
-                onMapBackgroundTapped = {
-                    if (sheetState == SheetState.EXPANDED) {
-                        animateSheetTo(SheetState.COLLAPSED)
-                    }
+                onDirections = { sale ->
+                    val uri = Uri.parse(
+                        "geo:${sale.latitude},${sale.longitude}?q=${sale.latitude},${sale.longitude}(${Uri.encode(sale.title)})"
+                    )
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                },
+                onClearFilters = {
+                    searchQuery = ""
+                    selectedFilter = "All"
                 },
                 modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
+                    .fillMaxWidth()
+                    .weight(1f)
             )
-
-            // Location Permission Prompt Banner (shown whenever location isn't granted yet)
-            if (!hasLocationPermission) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                        .zIndex(4f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { onRequestLocationPermission() },
-                    color = AmberSecondary,
-                    shadowElevation = 6.dp,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.LocationOff,
-                            contentDescription = "Enable Location",
-                            tint = SurfaceWhite,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            "Enable Location",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SurfaceWhite
-                        )
-                    }
-                }
-            }
-
-            // Floating Map Controls: Near Me + Zoom In / Out
-            Column(
+        } else {
+            // Map View with Floating Controls & Continuous Draggable Bottom Sheet
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .zIndex(4f),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clipToBounds()
+                    .zIndex(0f)
             ) {
-                Surface(
+                InteractiveMapView(
+                    sales = filteredSales,
+                    selectedSaleId = selectedSale?.id,
+                    cameraTarget = cameraTarget,
+                    recenterTrigger = recenterTrigger,
+                    zoomDeltaTrigger = zoomDeltaTrigger,
+                    hasLocationPermission = hasLocationPermission,
+                    onSaleSelected = { sale ->
+                        onSaleSelected(sale)
+                        animateSheetTo(SheetState.EXPANDED)
+                    },
+                    onMapBackgroundTapped = {
+                        if (sheetState == SheetState.EXPANDED) {
+                            animateSheetTo(SheetState.COLLAPSED)
+                        }
+                    },
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            if (hasLocationPermission) {
-                                onRecenterOnUser()
-                            } else {
-                                onRequestLocationPermission()
-                            }
-                        },
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfaceWhite.copy(alpha = 0.96f),
-                    shadowElevation = 6.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.MyLocation,
-                            contentDescription = "Center on my location",
-                            tint = EmeraldDark,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            if (hasLocationPermission) "Near Me" else "Locate Me",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                    }
-                }
+                        .fillMaxSize()
+                        .clipToBounds()
+                )
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SurfaceWhite.copy(alpha = 0.96f),
-                    shadowElevation = 6.dp
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(
-                            onClick = { zoomDeltaTrigger = (zoomDeltaTrigger.first + 1) to 1.0 },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Zoom in", tint = TextPrimary)
-                        }
-                        HorizontalDivider(modifier = Modifier.width(24.dp), color = BorderStroke)
-                        IconButton(
-                            onClick = { zoomDeltaTrigger = (zoomDeltaTrigger.first + 1) to -1.0 },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Zoom out", tint = TextPrimary)
-                        }
-                    }
-                }
-            }
-
-            // 3A. Floating "Show Sale" Pill when the Bottom Sheet is swiped completely away
-            androidx.compose.animation.AnimatedVisibility(
-                visible = selectedSale != null && sheetState == SheetState.HIDDEN && !isDraggingSheet,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .zIndex(4f)
-            ) {
-                if (selectedSale != null) {
+                // Location Permission Prompt Banner (shown whenever location isn't granted yet)
+                if (!hasLocationPermission) {
                     Surface(
                         modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .zIndex(4f)
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable { animateSheetTo(SheetState.EXPANDED) },
-                        color = SurfaceWhite,
-                        shadowElevation = 8.dp,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                            .clickable { onRequestLocationPermission() },
+                        color = AmberSecondary,
+                        shadowElevation = 6.dp,
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                Icons.Default.KeyboardArrowUp,
-                                contentDescription = "Show property",
-                                tint = EmeraldPrimary,
+                                Icons.Default.LocationOff,
+                                contentDescription = "Enable Location",
+                                tint = SurfaceWhite,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                "Enable Location",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SurfaceWhite
+                            )
+                        }
+                    }
+                }
+
+                // Floating Map Controls: Near Me + Zoom In / Out
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .zIndex(4f),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                if (hasLocationPermission) {
+                                    onRecenterOnUser()
+                                } else {
+                                    onRequestLocationPermission()
+                                }
+                            },
+                        shape = RoundedCornerShape(20.dp),
+                        color = SurfaceWhite.copy(alpha = 0.96f),
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.MyLocation,
+                                contentDescription = "Center on my location",
+                                tint = EmeraldDark,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                selectedSale.title,
+                                if (hasLocationPermission) "Near Me" else "Locate Me",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 220.dp)
+                                color = TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SurfaceWhite.copy(alpha = 0.96f),
+                        shadowElevation = 6.dp
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(
+                                onClick = { zoomDeltaTrigger = (zoomDeltaTrigger.first + 1) to 1.0 },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Zoom in", tint = TextPrimary)
+                            }
+                            HorizontalDivider(modifier = Modifier.width(24.dp), color = BorderStroke)
+                            IconButton(
+                                onClick = { zoomDeltaTrigger = (zoomDeltaTrigger.first + 1) to -1.0 },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Zoom out", tint = TextPrimary)
+                            }
+                        }
+                    }
+                }
+
+                // 3A. Floating "Show Sale" Pill when the Bottom Sheet is swiped completely away
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selectedSale != null && sheetState == SheetState.HIDDEN && !isDraggingSheet,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                        .zIndex(4f)
+                ) {
+                    if (selectedSale != null) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { animateSheetTo(SheetState.EXPANDED) },
+                            color = SurfaceWhite,
+                            shadowElevation = 8.dp,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowUp,
+                                    contentDescription = "Show property",
+                                    tint = EmeraldPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    selectedSale.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 220.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3B. Continuous Zero-Flash Draggable Bottom Sheet
+                if (selectedSale != null) {
+                    val formattedDistance = LocationHelper.formatDistance(
+                        userLocation,
+                        selectedSale.latitude,
+                        selectedSale.longitude
+                    )
+                    val dragThresholdPx = with(density) { 44.dp.toPx() }
+                    val flickThresholdPx = with(density) { 10.dp.toPx() }
+
+                    var lastDragDelta by remember { mutableFloatStateOf(0f) }
+                    var dragStartOffset by remember { mutableFloatStateOf(0f) }
+
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(5f)
+                            .fillMaxWidth()
+                            .onSizeChanged { size ->
+                                fullSheetHeightPx = size.height.toFloat()
+                            }
+                            .offset { IntOffset(0, sheetOffsetY.value.roundToInt()) }
+                            .pointerInput(collapsedY, hiddenY) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        isDraggingSheet = true
+                                        lastDragDelta = 0f
+                                        dragStartOffset = sheetOffsetY.value
+                                        scope.launch { sheetOffsetY.stop() }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        lastDragDelta = dragAmount
+                                        val clamped = (sheetOffsetY.value + dragAmount).coerceIn(0f, hiddenY)
+                                        scope.launch { sheetOffsetY.snapTo(clamped) }
+                                    },
+                                    onDragEnd = {
+                                        isDraggingSheet = false
+                                        val currentY = sheetOffsetY.value
+                                        val totalMoved = currentY - dragStartOffset
+
+                                        val nextState = when {
+                                            lastDragDelta > flickThresholdPx -> {
+                                                if (currentY > collapsedY + dragThresholdPx * 0.5f || sheetState == SheetState.COLLAPSED) {
+                                                    SheetState.HIDDEN
+                                                } else {
+                                                    SheetState.COLLAPSED
+                                                }
+                                            }
+                                            lastDragDelta < -flickThresholdPx -> {
+                                                SheetState.EXPANDED
+                                            }
+                                            totalMoved > dragThresholdPx -> {
+                                                val midCollapseHide = (collapsedY + hiddenY) / 2f
+                                                if (currentY >= midCollapseHide) SheetState.HIDDEN else SheetState.COLLAPSED
+                                            }
+                                            totalMoved < -dragThresholdPx -> {
+                                                SheetState.EXPANDED
+                                            }
+                                            else -> sheetState
+                                        }
+
+                                        animateSheetTo(nextState)
+                                    },
+                                    onDragCancel = {
+                                        isDraggingSheet = false
+                                        animateSheetTo(sheetState)
+                                    }
+                                )
+                            }
+                            .shadow(16.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
+                        color = SurfaceWhite,
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { size ->
+                                        peekHeaderHeightPx = size.height.toFloat()
+                                    }
+                                    .padding(top = 10.dp, bottom = 10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            animateSheetTo(
+                                                if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
+                                            )
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(44.dp)
+                                            .height(5.dp)
+                                            .clip(CircleShape)
+                                            .background(TextMuted.copy(alpha = 0.55f))
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            animateSheetTo(
+                                                if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
+                                            )
+                                        },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = selectedSale.title,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                color = EmeraldLight,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = selectedSale.status,
+                                                    color = EmeraldDark,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text("•", color = TextMuted)
+                                            Text(
+                                                text = formattedDistance,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val isBookmarked = savedIds.contains(selectedSale.id)
+                                        IconButton(onClick = { onToggleSave(selectedSale.id) }) {
+                                            Icon(
+                                                if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                contentDescription = "Bookmark",
+                                                tint = if (isBookmarked) AmberSecondary else TextSecondary
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            animateSheetTo(
+                                                if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
+                                            )
+                                        }) {
+                                            Icon(
+                                                if (sheetState == SheetState.EXPANDED) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                                                contentDescription = if (sheetState == SheetState.EXPANDED) "Collapse details" else "Expand details",
+                                                tint = TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 16.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                    Text(selectedSale.address, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
+                                    Text(selectedSale.hours, fontSize = 13.sp, color = TextSecondary)
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                PaymentBadgesRow(selectedSale.payments)
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = CanvasBg,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                                ) {
+                                    Text(
+                                        text = selectedSale.highlights,
+                                        fontSize = 12.sp,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = onNavigateToRoute,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp),
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                                    ) {
+                                        Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Start Hop Route", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = onNavigateToPost,
+                                        modifier = Modifier.height(44.dp),
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                        border = androidx.compose.foundation.BorderStroke(1.5.dp, BorderStroke)
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Post Sale", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewModePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+        color = if (selected) EmeraldPrimary else CanvasBg,
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (selected) SurfaceWhite else TextSecondary,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) SurfaceWhite else TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun PaymentBadgesRow(payments: List<String>) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Payments:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+        payments.forEach { method ->
+            val (bg, txt) = when (method) {
+                "Cash" -> CashBadgeBg to CashBadgeText
+                "Venmo" -> VenmoBadgeBg to VenmoBadgeText
+                "Zelle" -> ZelleBadgeBg to ZelleBadgeText
+                else -> CanvasBg to TextSecondary
+            }
+            Surface(
+                color = bg,
+                shape = RoundedCornerShape(999.dp)
+            ) {
+                Text(
+                    text = method,
+                    color = txt,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreListView(
+    sales: List<SaleListing>,
+    savedIds: Set<String>,
+    userLocation: UserCoordinates?,
+    hasLocationPermission: Boolean,
+    sortByNearest: Boolean,
+    onToggleSort: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onToggleSave: (String) -> Unit,
+    onViewOnMap: (SaleListing) -> Unit,
+    onDirections: (SaleListing) -> Unit,
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.background(CanvasBg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${sales.size} Garage Sale${if (sales.size == 1) "" else "s"} Nearby",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextPrimary
+                )
+
+                if (!hasLocationPermission) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onRequestLocationPermission),
+                        color = AmberLight,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.MyLocation, contentDescription = null, tint = AmberDark, modifier = Modifier.size(14.dp))
+                            Text("Enable GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberDark)
+                        }
+                    }
+                } else {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onToggleSort),
+                        color = SurfaceWhite,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.SwapVert, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(14.dp))
+                            Text(
+                                if (sortByNearest) "Sort: Nearest" else "Sort: Featured",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextSecondary
                             )
                         }
                     }
                 }
             }
+        }
 
-            // 3B. Continuous Zero-Flash Draggable Bottom Sheet
-            //     Always stays at full measured height and slides smoothly via a single Animatable offsetY.
-            if (selectedSale != null) {
-                val formattedDistance = LocationHelper.formatDistance(
-                    userLocation,
-                    selectedSale.latitude,
-                    selectedSale.longitude
-                )
-                val dragThresholdPx = with(density) { 44.dp.toPx() }
-                val flickThresholdPx = with(density) { 10.dp.toPx() }
-
-                var lastDragDelta by remember { mutableFloatStateOf(0f) }
-                var dragStartOffset by remember { mutableFloatStateOf(0f) }
-
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .zIndex(5f)
-                        .fillMaxWidth()
-                        .onSizeChanged { size ->
-                            fullSheetHeightPx = size.height.toFloat()
-                        }
-                        .offset { IntOffset(0, sheetOffsetY.value.roundToInt()) }
-                        .pointerInput(collapsedY, hiddenY) {
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    isDraggingSheet = true
-                                    lastDragDelta = 0f
-                                    dragStartOffset = sheetOffsetY.value
-                                    scope.launch { sheetOffsetY.stop() }
-                                },
-                                onVerticalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    lastDragDelta = dragAmount
-                                    val clamped = (sheetOffsetY.value + dragAmount).coerceIn(0f, hiddenY)
-                                    scope.launch { sheetOffsetY.snapTo(clamped) }
-                                },
-                                onDragEnd = {
-                                    isDraggingSheet = false
-                                    val currentY = sheetOffsetY.value
-                                    val totalMoved = currentY - dragStartOffset
-
-                                    val nextState = when {
-                                        // Strong downward flick
-                                        lastDragDelta > flickThresholdPx -> {
-                                            if (currentY > collapsedY + dragThresholdPx * 0.5f || sheetState == SheetState.COLLAPSED) {
-                                                SheetState.HIDDEN
-                                            } else {
-                                                SheetState.COLLAPSED
-                                            }
-                                        }
-                                        // Strong upward flick
-                                        lastDragDelta < -flickThresholdPx -> {
-                                            SheetState.EXPANDED
-                                        }
-                                        // Deliberate slow drag based on nearest anchor + threshold
-                                        totalMoved > dragThresholdPx -> {
-                                            val midCollapseHide = (collapsedY + hiddenY) / 2f
-                                            if (currentY >= midCollapseHide) SheetState.HIDDEN else SheetState.COLLAPSED
-                                        }
-                                        totalMoved < -dragThresholdPx -> {
-                                            SheetState.EXPANDED
-                                        }
-                                        else -> sheetState
-                                    }
-
-                                    animateSheetTo(nextState)
-                                },
-                                onDragCancel = {
-                                    isDraggingSheet = false
-                                    animateSheetTo(sheetState)
-                                }
-                            )
-                        }
-                        .shadow(16.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
-                    color = SurfaceWhite,
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        if (sales.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Measured Peek Header (Drag Handle + Title/Status Row)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onSizeChanged { size ->
-                                    peekHeaderHeightPx = size.height.toFloat()
-                                }
-                                .padding(top = 10.dp, bottom = 10.dp)
+                        Icon(Icons.Default.SearchOff, contentDescription = null, tint = TextMuted, modifier = Modifier.size(38.dp))
+                        Text("No matching garage sales", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary)
+                        Text("Try clearing your search or selecting a different category.", fontSize = 13.sp, color = TextSecondary)
+                        Button(
+                            onClick = onClearFilters,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
                         ) {
-                            // Drag Handle Pill
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        animateSheetTo(
-                                            if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
-                                        )
-                                    }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
+                            Text("Clear Filters", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else {
+            items(sales, key = { it.id }) { sale ->
+                val isBookmarked = savedIds.contains(sale.id)
+                val formattedDistance = LocationHelper.formatDistance(userLocation, sale.latitude, sale.longitude)
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(44.dp)
-                                        .height(5.dp)
-                                        .clip(CircleShape)
-                                        .background(TextMuted.copy(alpha = 0.55f))
-                                )
+                                Surface(color = EmeraldLight, shape = RoundedCornerShape(999.dp)) {
+                                    Text(
+                                        text = sale.status,
+                                        color = EmeraldDark,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Surface(color = AmberLight, shape = RoundedCornerShape(999.dp)) {
+                                    Text(
+                                        text = sale.tagPrice,
+                                        color = AmberDark,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
 
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Compact Title & Status Row
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        animateSheetTo(
-                                            if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
-                                        )
-                                    },
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = selectedSale.title,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(formattedDistance, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextSecondary)
+                                IconButton(
+                                    onClick = { onToggleSave(sale.id) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                        contentDescription = "Bookmark",
+                                        tint = if (isBookmarked) AmberSecondary else TextSecondary,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            color = EmeraldLight,
-                                            shape = RoundedCornerShape(999.dp)
-                                        ) {
-                                            Text(
-                                                text = selectedSale.status,
-                                                color = EmeraldDark,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Text("•", color = TextMuted)
-                                        Text(
-                                            text = formattedDistance,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val isBookmarked = savedIds.contains(selectedSale.id)
-                                    IconButton(onClick = { onToggleSave(selectedSale.id) }) {
-                                        Icon(
-                                            if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                            contentDescription = "Bookmark",
-                                            tint = if (isBookmarked) AmberSecondary else TextSecondary
-                                        )
-                                    }
-                                    IconButton(onClick = {
-                                        animateSheetTo(
-                                            if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
-                                        )
-                                    }) {
-                                        Icon(
-                                            if (sheetState == SheetState.EXPANDED) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                                            contentDescription = if (sheetState == SheetState.EXPANDED) "Collapse details" else "Expand details",
-                                            tint = TextSecondary
-                                        )
-                                    }
                                 }
                             }
                         }
 
-                        // Details Body (slides cleanly beneath bottom clip boundary — never collapses/expands height abruptly)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp)
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = sale.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                                Text(selectedSale.address, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(15.dp))
+                            Text(sale.address, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
 
-                            Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
-                                Text(selectedSale.hours, fontSize = 13.sp, color = TextSecondary)
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(15.dp))
+                            Text(sale.hours, fontSize = 13.sp, color = TextSecondary)
+                        }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Payments:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
-                                selectedSale.payments.forEach { method ->
-                                    val (bg, txt) = when (method) {
-                                        "Cash" -> CashBadgeBg to CashBadgeText
-                                        "Venmo" -> VenmoBadgeBg to VenmoBadgeText
-                                        "Zelle" -> ZelleBadgeBg to ZelleBadgeText
-                                        else -> CanvasBg to TextSecondary
-                                    }
-                                    Surface(
-                                        color = bg,
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Text(
-                                            text = method,
-                                            color = txt,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
+                        PaymentBadgesRow(sale.payments)
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = CanvasBg,
-                                shape = RoundedCornerShape(12.dp),
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = CanvasBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                        ) {
+                            Text(
+                                text = sale.highlights,
+                                fontSize = 12.sp,
+                                color = TextSecondary,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onViewOnMap(sale) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
                             ) {
-                                Text(
-                                    text = selectedSale.highlights,
-                                    fontSize = 12.sp,
-                                    color = TextSecondary,
-                                    modifier = Modifier.padding(10.dp)
-                                )
+                                Icon(Icons.Default.Map, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Show on Map", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            Button(
+                                onClick = { onDirections(sale) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
                             ) {
-                                Button(
-                                    onClick = onNavigateToRoute,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp),
-                                    shape = RoundedCornerShape(999.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                                ) {
-                                    Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Start Hop Route", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                }
-
-                                OutlinedButton(
-                                    onClick = onNavigateToPost,
-                                    modifier = Modifier.height(44.dp),
-                                    shape = RoundedCornerShape(999.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, BorderStroke)
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Post Sale", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                }
+                                Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Directions", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }

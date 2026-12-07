@@ -90,8 +90,10 @@ fun PostSaleScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0.dp),
                 title = {
                     Column {
                         Text("Post a Garage Sale", fontWeight = FontWeight.Bold, fontSize = 18.sp)

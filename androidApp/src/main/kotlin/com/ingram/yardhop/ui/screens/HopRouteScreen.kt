@@ -64,8 +64,10 @@ fun HopRouteScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0.dp),
                 title = {
                     Column {
                         Text("My Weekend Hop Route", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)

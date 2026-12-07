@@ -35,8 +35,10 @@ fun SavedSalesScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0.dp),
                 title = {
                     Text("Saved Sales (${savedSales.size})", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                 },
