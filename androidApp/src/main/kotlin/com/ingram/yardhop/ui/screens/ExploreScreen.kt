@@ -1,12 +1,11 @@
 package com.ingram.yardhop.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -25,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +37,7 @@ import com.ingram.yardhop.location.UserCoordinates
 import com.ingram.yardhop.ui.components.InteractiveMapView
 import com.ingram.yardhop.ui.state.SaleListing
 import com.ingram.yardhop.ui.theme.*
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class SheetState {
@@ -62,16 +63,47 @@ fun ExploreScreen(
     onNavigateToRoute: () -> Unit,
     onNavigateToPost: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
     var sheetState by remember { mutableStateOf(SheetState.EXPANDED) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var zoomDeltaTrigger by remember { mutableStateOf(0 to 0.0) }
 
-    val density = LocalDensity.current
-    val collapseThresholdPx = with(density) { 56.dp.toPx() }
-    val dismissThresholdPx = with(density) { 150.dp.toPx() }
-    val expandThresholdPx = with(density) { -40.dp.toPx() }
+    // Continuous single-source-of-truth Y translation for the bottom sheet (0f = fully expanded)
+    val sheetOffsetY = remember { Animatable(0f) }
+    var fullSheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var peekHeaderHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
+
+    val collapsedY = (fullSheetHeightPx - peekHeaderHeightPx).coerceAtLeast(0f)
+    val hiddenY = (fullSheetHeightPx + with(density) { 24.dp.toPx() }).coerceAtLeast(collapsedY)
+
+    fun targetYFor(state: SheetState): Float = when (state) {
+        SheetState.EXPANDED -> 0f
+        SheetState.COLLAPSED -> collapsedY
+        SheetState.HIDDEN -> hiddenY
+    }
+
+    val sheetSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    fun animateSheetTo(target: SheetState) {
+        sheetState = target
+        scope.launch {
+            sheetOffsetY.animateTo(targetYFor(target), animationSpec = sheetSpring)
+        }
+    }
+
+    // Keep sheet anchored cleanly if content height changes while resting in COLLAPSED or HIDDEN
+    LaunchedEffect(fullSheetHeightPx, peekHeaderHeightPx) {
+        if (!isDraggingSheet && fullSheetHeightPx > 0f && sheetState != SheetState.EXPANDED) {
+            sheetOffsetY.snapTo(targetYFor(sheetState))
+        }
+    }
 
     val filterOptions = listOf(
         "All",
@@ -195,8 +227,7 @@ fun ExploreScreen(
             }
         }
 
-        // 2. Clipped Map Area with Floating Controls & Draggable Bottom Sheet Overlay
-        //    Because the sheet floats over the map Box, the MapView NEVER resizes or flickers!
+        // 2. Clipped Map Area with Floating Controls & Continuous Draggable Bottom Sheet
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -213,12 +244,11 @@ fun ExploreScreen(
                 hasLocationPermission = hasLocationPermission,
                 onSaleSelected = { sale ->
                     onSaleSelected(sale)
-                    dragOffsetPx = 0f
-                    sheetState = SheetState.EXPANDED
+                    animateSheetTo(SheetState.EXPANDED)
                 },
                 onMapBackgroundTapped = {
                     if (sheetState == SheetState.EXPANDED) {
-                        sheetState = SheetState.COLLAPSED
+                        animateSheetTo(SheetState.COLLAPSED)
                     }
                 },
                 modifier = Modifier
@@ -327,116 +357,150 @@ fun ExploreScreen(
             }
 
             // 3A. Floating "Show Sale" Pill when the Bottom Sheet is swiped completely away
-            if (selectedSale != null && sheetState == SheetState.HIDDEN) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 14.dp)
-                        .zIndex(5f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            dragOffsetPx = 0f
-                            sheetState = SheetState.EXPANDED
-                        },
-                    color = SurfaceWhite,
-                    shadowElevation = 8.dp,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selectedSale != null && sheetState == SheetState.HIDDEN && !isDraggingSheet,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+                    .zIndex(4f)
+            ) {
+                if (selectedSale != null) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { animateSheetTo(SheetState.EXPANDED) },
+                        color = SurfaceWhite,
+                        shadowElevation = 8.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                        shape = RoundedCornerShape(999.dp)
                     ) {
-                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Show property", tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
-                        Text(
-                            selectedSale.title,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 220.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = "Show property",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                selectedSale.title,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 220.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // 3B. Draggable Floating Bottom Sheet for Selected Property
-            androidx.compose.animation.AnimatedVisibility(
-                visible = selectedSale != null && sheetState != SheetState.HIDDEN,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .zIndex(5f)
-            ) {
-                if (selectedSale != null) {
-                    val formattedDistance = LocationHelper.formatDistance(
-                        userLocation,
-                        selectedSale.latitude,
-                        selectedSale.longitude
-                    )
+            // 3B. Continuous Zero-Flash Draggable Bottom Sheet
+            //     Always stays at full measured height and slides smoothly via a single Animatable offsetY.
+            if (selectedSale != null) {
+                val formattedDistance = LocationHelper.formatDistance(
+                    userLocation,
+                    selectedSale.latitude,
+                    selectedSale.longitude
+                )
+                val dragThresholdPx = with(density) { 44.dp.toPx() }
+                val flickThresholdPx = with(density) { 10.dp.toPx() }
 
-                    Surface(
+                var lastDragDelta by remember { mutableFloatStateOf(0f) }
+                var dragStartOffset by remember { mutableFloatStateOf(0f) }
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(5f)
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            fullSheetHeightPx = size.height.toFloat()
+                        }
+                        .offset { IntOffset(0, sheetOffsetY.value.roundToInt()) }
+                        .pointerInput(collapsedY, hiddenY) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    isDraggingSheet = true
+                                    lastDragDelta = 0f
+                                    dragStartOffset = sheetOffsetY.value
+                                    scope.launch { sheetOffsetY.stop() }
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    lastDragDelta = dragAmount
+                                    val clamped = (sheetOffsetY.value + dragAmount).coerceIn(0f, hiddenY)
+                                    scope.launch { sheetOffsetY.snapTo(clamped) }
+                                },
+                                onDragEnd = {
+                                    isDraggingSheet = false
+                                    val currentY = sheetOffsetY.value
+                                    val totalMoved = currentY - dragStartOffset
+
+                                    val nextState = when {
+                                        // Strong downward flick
+                                        lastDragDelta > flickThresholdPx -> {
+                                            if (currentY > collapsedY + dragThresholdPx * 0.5f || sheetState == SheetState.COLLAPSED) {
+                                                SheetState.HIDDEN
+                                            } else {
+                                                SheetState.COLLAPSED
+                                            }
+                                        }
+                                        // Strong upward flick
+                                        lastDragDelta < -flickThresholdPx -> {
+                                            SheetState.EXPANDED
+                                        }
+                                        // Deliberate slow drag based on nearest anchor + threshold
+                                        totalMoved > dragThresholdPx -> {
+                                            val midCollapseHide = (collapsedY + hiddenY) / 2f
+                                            if (currentY >= midCollapseHide) SheetState.HIDDEN else SheetState.COLLAPSED
+                                        }
+                                        totalMoved < -dragThresholdPx -> {
+                                            SheetState.EXPANDED
+                                        }
+                                        else -> sheetState
+                                    }
+
+                                    animateSheetTo(nextState)
+                                },
+                                onDragCancel = {
+                                    isDraggingSheet = false
+                                    animateSheetTo(sheetState)
+                                }
+                            )
+                        }
+                        .shadow(16.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
+                    color = SurfaceWhite,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .offset { IntOffset(0, dragOffsetPx.roundToInt().coerceAtLeast(0)) }
-                            .pointerInput(sheetState) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        when (sheetState) {
-                                            SheetState.EXPANDED -> {
-                                                if (dragOffsetPx > dismissThresholdPx) {
-                                                    sheetState = SheetState.HIDDEN
-                                                } else if (dragOffsetPx > collapseThresholdPx) {
-                                                    sheetState = SheetState.COLLAPSED
-                                                }
-                                            }
-                                            SheetState.COLLAPSED -> {
-                                                if (dragOffsetPx > collapseThresholdPx) {
-                                                    sheetState = SheetState.HIDDEN
-                                                } else if (dragOffsetPx < expandThresholdPx) {
-                                                    sheetState = SheetState.EXPANDED
-                                                }
-                                            }
-                                            SheetState.HIDDEN -> Unit
-                                        }
-                                        dragOffsetPx = 0f
-                                    },
-                                    onDragCancel = {
-                                        dragOffsetPx = 0f
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        val nextOffset = dragOffsetPx + dragAmount
-                                        dragOffsetPx = if (sheetState == SheetState.EXPANDED) {
-                                            nextOffset.coerceAtLeast(0f)
-                                        } else {
-                                            nextOffset.coerceIn(-120f, 260f)
-                                        }
-                                    }
-                                )
-                            }
-                            .shadow(16.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
-                        color = SurfaceWhite,
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                            .padding(horizontal = 20.dp)
                     ) {
+                        // Measured Peek Header (Drag Handle + Title/Status Row)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                                .onSizeChanged { size ->
+                                    peekHeaderHeightPx = size.height.toFloat()
+                                }
+                                .padding(top = 10.dp, bottom = 10.dp)
                         ) {
-                            // Wide Tappable & Draggable Handle Area
+                            // Drag Handle Pill
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        sheetState = if (sheetState == SheetState.EXPANDED) {
-                                            SheetState.COLLAPSED
-                                        } else {
-                                            SheetState.EXPANDED
-                                        }
+                                        animateSheetTo(
+                                            if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
+                                        )
                                     }
                                     .padding(vertical = 6.dp),
                                 contentAlignment = Alignment.Center
@@ -457,11 +521,9 @@ fun ExploreScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        sheetState = if (sheetState == SheetState.EXPANDED) {
-                                            SheetState.COLLAPSED
-                                        } else {
-                                            SheetState.EXPANDED
-                                        }
+                                        animateSheetTo(
+                                            if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
+                                        )
                                     },
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -512,11 +574,9 @@ fun ExploreScreen(
                                         )
                                     }
                                     IconButton(onClick = {
-                                        sheetState = if (sheetState == SheetState.EXPANDED) {
-                                            SheetState.COLLAPSED
-                                        } else {
-                                            SheetState.EXPANDED
-                                        }
+                                        animateSheetTo(
+                                            if (sheetState == SheetState.EXPANDED) SheetState.COLLAPSED else SheetState.EXPANDED
+                                        )
                                     }) {
                                         Icon(
                                             if (sheetState == SheetState.EXPANDED) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
@@ -526,112 +586,106 @@ fun ExploreScreen(
                                     }
                                 }
                             }
+                        }
 
-                            // Expandable Details Body
-                            AnimatedVisibility(
-                                visible = sheetState == SheetState.EXPANDED,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut()
+                        // Details Body (slides cleanly beneath bottom clip boundary — never collapses/expands height abruptly)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                Text(selectedSale.address, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                                        Text(selectedSale.address, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
+                                Text(selectedSale.hours, fontSize = 13.sp, color = TextSecondary)
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Payments:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
+                                selectedSale.payments.forEach { method ->
+                                    val (bg, txt) = when (method) {
+                                        "Cash" -> CashBadgeBg to CashBadgeText
+                                        "Venmo" -> VenmoBadgeBg to VenmoBadgeText
+                                        "Zelle" -> ZelleBadgeBg to ZelleBadgeText
+                                        else -> CanvasBg to TextSecondary
                                     }
-
-                                    Spacer(modifier = Modifier.height(4.dp))
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
-                                        Text(selectedSale.hours, fontSize = 13.sp, color = TextSecondary)
-                                    }
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Payments:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextMuted)
-                                        selectedSale.payments.forEach { method ->
-                                            val (bg, txt) = when (method) {
-                                                "Cash" -> CashBadgeBg to CashBadgeText
-                                                "Venmo" -> VenmoBadgeBg to VenmoBadgeText
-                                                "Zelle" -> ZelleBadgeBg to ZelleBadgeText
-                                                else -> CanvasBg to TextSecondary
-                                            }
-                                            Surface(
-                                                color = bg,
-                                                shape = RoundedCornerShape(999.dp)
-                                            ) {
-                                                Text(
-                                                    text = method,
-                                                    color = txt,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
                                     Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        color = CanvasBg,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                                        color = bg,
+                                        shape = RoundedCornerShape(999.dp)
                                     ) {
                                         Text(
-                                            text = selectedSale.highlights,
-                                            fontSize = 12.sp,
-                                            color = TextSecondary,
-                                            modifier = Modifier.padding(10.dp)
+                                            text = method,
+                                            color = txt,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
+                                }
+                            }
 
-                                    Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Button(
-                                            onClick = onNavigateToRoute,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp),
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                                        ) {
-                                            Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Start Hop Route", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = CanvasBg,
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                            ) {
+                                Text(
+                                    text = selectedSale.highlights,
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
 
-                                        OutlinedButton(
-                                            onClick = onNavigateToPost,
-                                            modifier = Modifier.height(44.dp),
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                                            border = androidx.compose.foundation.BorderStroke(1.5.dp, BorderStroke)
-                                        ) {
-                                            Icon(Icons.Default.Add, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Post Sale", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        }
-                                    }
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                                    Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = onNavigateToRoute,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                                ) {
+                                    Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Start Hop Route", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+
+                                OutlinedButton(
+                                    onClick = onNavigateToPost,
+                                    modifier = Modifier.height(44.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, BorderStroke)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, tint = EmeraldDark, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Post Sale", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 }
                             }
                         }
