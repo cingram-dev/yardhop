@@ -1,11 +1,15 @@
 package com.ingram.yardhop
 
 import android.Manifest
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -34,6 +38,20 @@ import com.ingram.yardhop.ui.theme.*
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                scrim = AndroidColor.WHITE,
+                darkScrim = AndroidColor.WHITE
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                scrim = AndroidColor.WHITE,
+                darkScrim = AndroidColor.WHITE
+            )
+        )
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         MobileAds.initialize(this) {}
         setContent {
             YardHopTheme {
@@ -122,6 +140,7 @@ fun YardHopMainApp() {
     }
 
     Scaffold(
+        containerColor = SurfaceWhite,
         bottomBar = {
             Column(
                 modifier = Modifier

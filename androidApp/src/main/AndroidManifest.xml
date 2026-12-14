@@ -14,7 +14,7 @@
         android:label="YardHop"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.YardHop">
 
         <!-- Override AdServices config merger conflict between Google Mobile Ads and Firebase Analytics -->
         <property
