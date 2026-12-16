@@ -7,3 +7,8 @@
 */build
 node_modules/
 .firebase/
+firebase-debug.log
+keystore.properties
+*.jks
+*.keystore
+admob.properties

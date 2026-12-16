@@ -4,7 +4,7 @@ import GoogleMobileAds
 final class IosAdMobManager: NSObject, ObservableObject {
     static let shared = IosAdMobManager()
 
-    @Published var isAdEligible: Boolean = true
+    @Published var isAdEligible: Bool = true
     private var interstitial: GADInterstitialAd?
     private var rewarded: GADRewardedAd?
 

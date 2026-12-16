@@ -9,11 +9,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
-import com.ingram.yardhop.ads.AdConfig
+import com.ingram.yardhop.BuildConfig
 
 @Composable
 fun BannerAdView(
-    adUnitId: String = AdConfig.AndroidTestConfig.bannerAdUnitId,
+    adUnitId: String = BuildConfig.ADMOB_BANNER_ID,
     modifier: Modifier = Modifier
 ) {
     AndroidView(

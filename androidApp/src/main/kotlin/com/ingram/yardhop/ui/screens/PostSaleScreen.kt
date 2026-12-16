@@ -1,9 +1,15 @@
 package com.ingram.yardhop.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,10 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.ingram.yardhop.data.AuthUser
+import com.ingram.yardhop.data.FirestoreSaleRepository
 import com.ingram.yardhop.location.LocationHelper
 import com.ingram.yardhop.location.UserCoordinates
 import com.ingram.yardhop.ui.state.SaleListing
@@ -26,35 +36,61 @@ import com.ingram.yardhop.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PostSaleScreen(
+    currentUser: AuthUser?,
+    editingSale: SaleListing?,
+    repository: FirestoreSaleRepository,
     userLocation: UserCoordinates?,
     hasLocationPermission: Boolean,
     onRequestLocationPermission: () -> Unit,
+    onRequireSignIn: () -> Unit,
     onDismiss: () -> Unit,
     onSalePublished: (SaleListing) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var title by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
-    var hours by remember { mutableStateOf("Sat 8:00 AM – 2:00 PM") }
-    var earlyBirds by remember { mutableStateOf(true) }
-    var venmoHandle by remember { mutableStateOf("") }
-    var hostNote by remember { mutableStateOf("") }
+    var title by remember(editingSale) { mutableStateOf(editingSale?.title ?: "") }
+    var address by remember(editingSale) { mutableStateOf(editingSale?.address ?: "") }
+    var selectedDayOption by remember(editingSale) { mutableStateOf("This Saturday") }
+    var selectedTimePreset by remember(editingSale) { mutableStateOf("8:00 AM – 2:00 PM") }
+    var earlyBirds by remember(editingSale) { mutableStateOf(true) }
+    var venmoHandle by remember(editingSale) { mutableStateOf("") }
+    var hostNote by remember(editingSale) { mutableStateOf(editingSale?.highlights ?: "") }
+    var tagPrice by remember(editingSale) { mutableStateOf(editingSale?.tagPrice ?: "Yard Sale") }
     var isLocatingAddress by remember { mutableStateOf(false) }
+    var isPublishing by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    var selectedCategories by remember {
-        mutableStateOf(setOf("🪑 Furniture", "🔧 Tools & Hardware"))
+    var selectedPhotoUris by remember(editingSale) { mutableStateOf<List<Uri>>(emptyList()) }
+    var existingPhotoUrls by remember(editingSale) { mutableStateOf(editingSale?.photoUrls ?: emptyList()) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            selectedPhotoUris = (selectedPhotoUris + uris).distinct().take(4)
+        }
     }
 
-    var cashAccepted by remember { mutableStateOf(true) }
-    var venmoAccepted by remember { mutableStateOf(true) }
-    var zelleAccepted by remember { mutableStateOf(false) }
+    var selectedCategories by remember(editingSale) {
+        mutableStateOf(
+            if (editingSale != null && editingSale.categories.isNotEmpty()) {
+                editingSale.categories.toSet()
+            } else {
+                setOf("Furniture", "Tools & Hardware")
+            }
+        )
+    }
+
+    var cashAccepted by remember(editingSale) { mutableStateOf(editingSale?.payments?.contains("Cash") ?: true) }
+    var venmoAccepted by remember(editingSale) { mutableStateOf(editingSale?.payments?.contains("Venmo") ?: true) }
+    var zelleAccepted by remember(editingSale) { mutableStateOf(editingSale?.payments?.contains("Zelle") ?: false) }
 
     var publishedSale by remember { mutableStateOf<SaleListing?>(null) }
 
@@ -69,10 +105,17 @@ fun PostSaleScreen(
                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(48.dp))
             },
             title = {
-                Text("Sale Published! 🎉", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+                Text(
+                    if (editingSale != null) "Listing Updated! ✓" else "Sale Published! 🎉",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 20.sp
+                )
             },
             text = {
-                Text("Your garage sale pin is now live on the YardHop map! Tap below to view it on the map.", fontSize = 14.sp)
+                Text(
+                    "Your garage sale is live in the cloud and visible on the YardHop map for nearby neighbors.",
+                    fontSize = 14.sp
+                )
             },
             confirmButton = {
                 Button(
@@ -89,6 +132,31 @@ fun PostSaleScreen(
         )
     }
 
+    val dayOptions = listOf("Today", "Tomorrow", "This Saturday", "This Sunday")
+    val timePresets = listOf("8:00 AM – 2:00 PM", "8:00 AM – 5:00 PM", "9:00 AM – 3:00 PM", "12:00 PM – 5:00 PM")
+
+    fun computeExpirationMillis(dayChoice: String): Pair<Long, Long> {
+        val cal = Calendar.getInstance()
+        when (dayChoice) {
+            "Today" -> Unit
+            "Tomorrow" -> cal.add(Calendar.DAY_OF_YEAR, 1)
+            "This Saturday" -> {
+                val diff = (Calendar.SATURDAY - cal.get(Calendar.DAY_OF_WEEK) + 7) % 7
+                cal.add(Calendar.DAY_OF_YEAR, diff)
+            }
+            "This Sunday" -> {
+                val diff = (Calendar.SUNDAY - cal.get(Calendar.DAY_OF_WEEK) + 7) % 7
+                cal.add(Calendar.DAY_OF_YEAR, if (diff == 0) 0 else diff)
+            }
+        }
+        cal.set(Calendar.HOUR_OF_DAY, 8)
+        cal.set(Calendar.MINUTE, 0)
+        val startMs = cal.timeInMillis
+        cal.set(Calendar.HOUR_OF_DAY, 20)
+        val endMs = cal.timeInMillis
+        return startMs to endMs
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
@@ -96,8 +164,12 @@ fun PostSaleScreen(
                 windowInsets = WindowInsets(0.dp),
                 title = {
                     Column {
-                        Text("Post a Garage Sale", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("Pin your sale live on the map", fontSize = 12.sp, color = TextMuted)
+                        Text(
+                            if (editingSale != null) "Edit Garage Sale" else "Post a Garage Sale",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp
+                        )
+                        Text("Live cloud sync • Auto-expires when done", fontSize = 12.sp, color = TextMuted)
                     }
                 },
                 navigationIcon = {
@@ -121,8 +193,20 @@ fun PostSaleScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Button(
+                        enabled = !isPublishing,
                         onClick = {
+                            if (currentUser == null) {
+                                onRequireSignIn()
+                                return@Button
+                            }
+                            if (title.isBlank()) {
+                                errorMsg = "Please enter a catchy title for your garage sale."
+                                return@Button
+                            }
+                            errorMsg = null
+                            isPublishing = true
                             scope.launch {
+                                val saleId = editingSale?.id ?: UUID.randomUUID().toString()
                                 val resolvedCoords = if (address.isNotBlank()) {
                                     withContext(Dispatchers.IO) {
                                         LocationHelper.geocodeAddress(context, address)
@@ -131,31 +215,52 @@ fun PostSaleScreen(
                                     null
                                 } ?: userLocation ?: SampleSalesFactory.DefaultCenter
 
+                                val uploadedUrls = withContext(Dispatchers.IO) {
+                                    repository.uploadSalePhotos(context, saleId, selectedPhotoUris)
+                                }
+
                                 val payments = buildList {
                                     if (cashAccepted) add("Cash")
                                     if (venmoAccepted) add("Venmo")
                                     if (zelleAccepted) add("Zelle")
                                 }.ifEmpty { listOf("Cash") }
 
-                                val cleanCategories = selectedCategories.map { it.substringAfter(" ") } + listOf("Today")
+                                val (startMs, endMs) = computeExpirationMillis(selectedDayOption)
+                                val hoursDisplay = "$selectedDayOption • $selectedTimePreset"
+                                val dayTag = if (selectedDayOption == "Today") "Today" else "This Weekend"
 
-                                publishedSale = SaleListing(
-                                    id = UUID.randomUUID().toString(),
-                                    title = title.ifBlank { "Neighborhood Yard Sale" },
+                                val newListing = SaleListing(
+                                    id = saleId,
+                                    title = title.trim(),
                                     address = address.ifBlank { "Current GPS Location" },
-                                    hours = hours,
-                                    status = "Open Now",
-                                    categories = cleanCategories,
+                                    hours = hoursDisplay,
+                                    status = if (selectedDayOption == "Today") "Open Now" else selectedDayOption,
+                                    categories = (selectedCategories + dayTag).toList(),
                                     highlights = hostNote.ifBlank {
                                         if (earlyBirds) "Early birds welcome! Great neighborhood deals."
                                         else "Stop by for great weekend finds!"
                                     },
-                                    tagPrice = "NEW Sale",
+                                    tagPrice = tagPrice.ifBlank { "Yard Sale" },
                                     payments = payments,
                                     latitude = resolvedCoords.latitude,
                                     longitude = resolvedCoords.longitude,
-                                    isUserPosted = true
+                                    hostUserId = currentUser.uid,
+                                    hostName = currentUser.displayName,
+                                    photoUrls = existingPhotoUrls + uploadedUrls,
+                                    startDateMillis = startMs,
+                                    endDateMillis = endMs,
+                                    boostedUntilMillis = editingSale?.boostedUntilMillis ?: 0L,
+                                    isUserPosted = true,
+                                    isSampleDemo = false
                                 )
+
+                                val saveRes = repository.saveSale(newListing)
+                                isPublishing = false
+                                saveRes.onSuccess {
+                                    publishedSale = newListing
+                                }.onFailure { err ->
+                                    errorMsg = err.localizedMessage ?: "Failed to save sale. Check your connection."
+                                }
                             }
                         },
                         modifier = Modifier
@@ -164,9 +269,21 @@ fun PostSaleScreen(
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Publish Sale (Free) ✨", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        if (isPublishing) {
+                            CircularProgressIndicator(color = SurfaceWhite, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                        } else {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    currentUser == null -> "Sign In to Publish (Free)"
+                                    editingSale != null -> "Save Changes ✓"
+                                    else -> "Publish Sale (Free) ✨"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
                     }
                 }
             }
@@ -179,63 +296,149 @@ fun PostSaleScreen(
                 .background(CanvasBg)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Surface(
-                color = EmeraldLight,
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB4EBD5))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (currentUser == null) {
+                Surface(
+                    color = AmberLight,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberSecondary)
                 ) {
-                    Text("🏡", fontSize = 16.sp)
-                    Text(
-                        "Reach 320+ neighborhood shoppers within 2 miles!",
-                        color = EmeraldDark,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onRequireSignIn() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Sign in required to publish live listings",
+                            color = AmberDark,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("Sign In →", color = AmberDark, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            } else {
+                Surface(
+                    color = EmeraldLight,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB4EBD5))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("🏡", fontSize = 16.sp)
+                        Text(
+                            "Posting as ${currentUser.displayName} • Reaches local shoppers instantly!",
+                            color = EmeraldDark,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
-            // Section 1: Sale Title
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Sale Title *", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        placeholder = { Text("e.g., Saturday Morning Lawn Sale") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    Text("💡 Catchy titles get 2.4x more visitors!", fontSize = 11.sp, color = AmberDark)
+            errorMsg?.let { err ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+                    Text(err, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
                 }
             }
 
-            // Section 2: Dates & Operating Hours
+            // Section 1: Sale Title & Map Pin Tag
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                 shape = RoundedCornerShape(16.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Dates & Operating Hours", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Sale Title *", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     OutlinedTextField(
-                        value = hours,
-                        onValueChange = { hours = it },
+                        value = title,
+                        onValueChange = { title = it },
+                        placeholder = { Text("e.g., Saturday Morning Multi-Family Sale") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
                     )
+                    OutlinedTextField(
+                        value = tagPrice,
+                        onValueChange = { tagPrice = it.take(16) },
+                        label = { Text("Map Pin Label (short)") },
+                        placeholder = { Text("e.g., $1–$20 Deals, Tools, FREE Bin") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            }
+
+            // Section 2: Real Date & Hours Selector (with auto-expiration)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sale Day & Hours (Auto-Expires)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        dayOptions.forEach { day ->
+                            val selected = selectedDayOption == day
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { selectedDayOption = day },
+                                color = if (selected) EmeraldPrimary else CanvasBg,
+                                border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    day,
+                                    color = if (selected) SurfaceWhite else TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        timePresets.forEach { preset ->
+                            val selected = selectedTimePreset == preset
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { selectedTimePreset = preset },
+                                color = if (selected) EmeraldLight else CanvasBg,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, if (selected) EmeraldPrimary else BorderStroke),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    preset,
+                                    color = if (selected) EmeraldDark else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,9 +487,7 @@ fun PostSaleScreen(
                                                 isLocatingAddress = false
                                             }
                                         },
-                                        onLocationUnavailable = {
-                                            isLocatingAddress = false
-                                        }
+                                        onLocationUnavailable = { isLocatingAddress = false }
                                     )
                                 }
                             }
@@ -310,14 +511,67 @@ fun PostSaleScreen(
                         leadingIcon = { Icon(Icons.Default.Place, contentDescription = null, tint = EmeraldPrimary) },
                         shape = RoundedCornerShape(12.dp)
                     )
-                    Text("📍 Your pin will drop directly onto the live interactive map", fontSize = 11.sp, color = TextMuted)
                 }
             }
 
-            // Section 4: Categories
+            // Section 4: Photo Uploads
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Item Photos (Optional)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        TextButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Add Photos", color = EmeraldDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    if (existingPhotoUrls.isEmpty() && selectedPhotoUris.isEmpty()) {
+                        Text(
+                            "Sales with photos of furniture, tools, or vintage finds get 3x more stops!",
+                            fontSize = 12.sp,
+                            color = TextMuted
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            existingPhotoUrls.forEach { url ->
+                                PhotoPreviewThumb(model = url) {
+                                    existingPhotoUrls = existingPhotoUrls - url
+                                }
+                            }
+                            selectedPhotoUris.forEach { uri ->
+                                PhotoPreviewThumb(model = uri) {
+                                    selectedPhotoUris = selectedPhotoUris - uri
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 5: Categories
             val categories = listOf(
-                "🪑 Furniture", "🔧 Tools & Hardware", "🧸 Baby & Toys",
-                "👕 Vintage & Clothes", "🏺 Antiques", "📚 Books", "🪴 Plants", "🚴 Bikes"
+                "Furniture", "Tools & Hardware", "Baby & Toys",
+                "Vintage & Clothes", "Antiques", "Books", "Plants", "Multi-Family"
             )
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
@@ -328,10 +582,7 @@ fun PostSaleScreen(
                     Text("What are you selling?", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         categories.chunked(2).forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 rowItems.forEach { cat ->
                                     val isSelected = selectedCategories.contains(cat)
                                     Surface(
@@ -342,16 +593,10 @@ fun PostSaleScreen(
                                                 selectedCategories = if (isSelected) selectedCategories - cat else selectedCategories + cat
                                             },
                                         color = if (isSelected) EmeraldLight else CanvasBg,
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (isSelected) EmeraldPrimary else BorderStroke
-                                        ),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) EmeraldPrimary else BorderStroke),
                                         shape = RoundedCornerShape(999.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
+                                        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                                             Text(
                                                 cat,
                                                 fontSize = 12.sp,
@@ -367,7 +612,7 @@ fun PostSaleScreen(
                 }
             }
 
-            // Section 5: Accepted Payment Methods
+            // Section 6: Accepted Payment Methods
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                 shape = RoundedCornerShape(16.dp),
@@ -375,16 +620,11 @@ fun PostSaleScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Accepted Payment Methods", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PaymentToggleChip("💵 Cash", cashAccepted) { cashAccepted = !cashAccepted }
                         PaymentToggleChip("📱 Venmo", venmoAccepted) { venmoAccepted = !venmoAccepted }
                         PaymentToggleChip("💳 Zelle", zelleAccepted) { zelleAccepted = !zelleAccepted }
                     }
-
                     if (venmoAccepted) {
                         OutlinedTextField(
                             value = venmoHandle,
@@ -398,7 +638,7 @@ fun PostSaleScreen(
                 }
             }
 
-            // Section 6: Host Perks & Notes
+            // Section 7: Host Note
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                 shape = RoundedCornerShape(16.dp),
@@ -416,6 +656,35 @@ fun PostSaleScreen(
                         shape = RoundedCornerShape(12.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoPreviewThumb(model: Any, onRemove: () -> Unit) {
+    Box(modifier = Modifier.size(84.dp)) {
+        AsyncImage(
+            model = model,
+            contentDescription = "Sale photo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(12.dp))
+                .background(CanvasBg)
+        )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onRemove),
+            color = TextPrimary.copy(alpha = 0.75f),
+            shape = CircleShape
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Close, contentDescription = "Remove", tint = SurfaceWhite, modifier = Modifier.size(14.dp))
             }
         }
     }

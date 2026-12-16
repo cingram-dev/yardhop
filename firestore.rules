@@ -1,7 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper functions
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -15,7 +14,6 @@ service cloud.firestore {
       allow create: if isAuthenticated() && request.resource.data.hostUserId == request.auth.uid;
       allow update: if isAuthenticated() && (
         resource.data.hostUserId == request.auth.uid ||
-        // Allow incrementing saved count without owning the sale
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['savedCount'])
       );
       allow delete: if isAuthenticated() && resource.data.hostUserId == request.auth.uid;
@@ -23,12 +21,21 @@ service cloud.firestore {
 
     // User profiles & Bookmarks
     match /users/{userId} {
-      allow read: if true;
+      allow read: if isOwner(userId);
       allow write: if isOwner(userId);
 
       match /bookmarks/{saleId} {
         allow read, write: if isOwner(userId);
       }
+    }
+
+    // UGC Moderation Reports (Google Play UGC compliance: authenticated create, admin-only read)
+    match /reports/{reportId} {
+      allow create: if isAuthenticated()
+        && request.resource.data.reporterUserId == request.auth.uid
+        && request.resource.data.saleId is string
+        && request.resource.data.reason is string;
+      allow read, update, delete: if false;
     }
   }
 }

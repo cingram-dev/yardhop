@@ -3,13 +3,13 @@ package com.ingram.yardhop
 import android.Manifest
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -23,10 +23,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.google.android.gms.ads.MobileAds
+import com.google.firebase.crashlytics.FirebaseCrashlytics
+import com.ingram.yardhop.ads.AdPlacement
+import com.ingram.yardhop.data.AuthManager
+import com.ingram.yardhop.data.AuthUser
+import com.ingram.yardhop.data.FirestoreSaleRepository
 import com.ingram.yardhop.location.LocationHelper
 import com.ingram.yardhop.location.UserCoordinates
+import com.ingram.yardhop.ui.ads.AndroidAdMobManager
 import com.ingram.yardhop.ui.ads.BannerAdView
+import com.ingram.yardhop.ui.screens.AccountScreen
 import com.ingram.yardhop.ui.screens.ExploreScreen
 import com.ingram.yardhop.ui.screens.HopRouteScreen
 import com.ingram.yardhop.ui.screens.PostSaleScreen
@@ -34,6 +42,7 @@ import com.ingram.yardhop.ui.screens.SavedSalesScreen
 import com.ingram.yardhop.ui.state.SaleListing
 import com.ingram.yardhop.ui.state.SampleSalesFactory
 import com.ingram.yardhop.ui.theme.*
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,15 +76,33 @@ enum class NavigationTab(
     val unselectedIcon: ImageVector
 ) {
     EXPLORE("Explore", Icons.Filled.Map, Icons.Outlined.Map),
-    HOP_ROUTE("Hop Route", Icons.Filled.DirectionsCar, Icons.Outlined.DirectionsCar),
-    POST_SALE("Post Sale", Icons.Filled.AddCircle, Icons.Outlined.AddCircleOutline),
-    SAVED("Saved", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder)
+    HOP_ROUTE("Route", Icons.Filled.DirectionsCar, Icons.Outlined.DirectionsCar),
+    POST_SALE("Post", Icons.Filled.AddCircle, Icons.Outlined.AddCircleOutline),
+    SAVED("Saved", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
+    ACCOUNT("Account", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 @Composable
 fun YardHopMainApp() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val authManager = remember { AuthManager() }
+    val repository = remember { FirestoreSaleRepository() }
+    val adMobManager = remember(context) { AndroidAdMobManager(context) }
+
     var selectedTab by remember { mutableStateOf(NavigationTab.EXPLORE) }
+    var editingSale by remember { mutableStateOf<SaleListing?>(null) }
+
+    // Auth state observed in real time from Firebase Auth
+    val currentUser: AuthUser? by authManager.observeAuthState().collectAsState(initial = authManager.currentUser())
+
+    LaunchedEffect(currentUser) {
+        try {
+            FirebaseCrashlytics.getInstance().setUserId(currentUser?.uid ?: "guest")
+        } catch (_: Exception) {
+        }
+    }
 
     // Location & Permission State
     var hasLocationPermission by remember {
@@ -86,10 +113,22 @@ fun YardHopMainApp() {
     var hasAnchoredSamplesToGps by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableStateOf(0) }
 
-    // Shared Sales & Bookmarks State
-    var sales by remember { mutableStateOf(SampleSalesFactory.createAround(SampleSalesFactory.DefaultCenter)) }
-    var selectedSaleId by remember { mutableStateOf<String?>(sales.firstOrNull()?.id) }
-    var savedIds by remember { mutableStateOf(setOf("1", "2")) }
+    // Live Firestore sales + sample neighborhood demos
+    val liveFirestoreSales by repository.observeLiveSales().collectAsState(initial = emptyList())
+    var sampleSales by remember { mutableStateOf(SampleSalesFactory.createAround(SampleSalesFactory.DefaultCenter)) }
+
+    val allSales = remember(liveFirestoreSales, sampleSales) {
+        liveFirestoreSales + sampleSales
+    }
+
+    var selectedSaleId by remember { mutableStateOf<String?>(null) }
+    var localSavedIds by remember { mutableStateOf(setOf("demo-1")) }
+    val cloudSavedIds by remember(currentUser?.uid) {
+        val uid = currentUser?.uid
+        if (uid != null) repository.observeBookmarks(uid) else kotlinx.coroutines.flow.flowOf(emptySet())
+    }.collectAsState(initial = emptySet())
+
+    val effectiveSavedIds = if (currentUser != null) cloudSavedIds else localSavedIds
 
     val refreshUserLocation = {
         LocationHelper.fetchCurrentLocation(
@@ -99,11 +138,7 @@ fun YardHopMainApp() {
                 cameraTarget = coords
                 if (!hasAnchoredSamplesToGps) {
                     hasAnchoredSamplesToGps = true
-                    val userPosted = sales.filter { it.isUserPosted }
-                    sales = userPosted + SampleSalesFactory.createAround(coords)
-                    if (selectedSaleId == null) {
-                        selectedSaleId = sales.firstOrNull()?.id
-                    }
+                    sampleSales = SampleSalesFactory.createAround(coords)
                 }
                 recenterTrigger += 1
             }
@@ -130,12 +165,23 @@ fun YardHopMainApp() {
         )
     }
 
-    // Automatically request location permission on first launch, or fetch GPS immediately if already granted
     LaunchedEffect(Unit) {
         if (hasLocationPermission) {
             refreshUserLocation()
         } else {
             requestLocationPermission()
+        }
+    }
+
+    val handleToggleSave: (String) -> Unit = { saleId ->
+        val uid = currentUser?.uid
+        val currentlySaved = effectiveSavedIds.contains(saleId)
+        if (uid != null) {
+            scope.launch {
+                repository.setBookmark(uid, saleId, !currentlySaved)
+            }
+        } else {
+            localSavedIds = if (currentlySaved) localSavedIds - saleId else localSavedIds + saleId
         }
     }
 
@@ -157,7 +203,10 @@ fun YardHopMainApp() {
                         val isSelected = selectedTab == tab
                         NavigationBarItem(
                             selected = isSelected,
-                            onClick = { selectedTab = tab },
+                            onClick = {
+                                if (tab != NavigationTab.POST_SALE) editingSale = null
+                                selectedTab = tab
+                            },
                             icon = {
                                 Icon(
                                     if (isSelected) tab.selectedIcon else tab.unselectedIcon,
@@ -168,7 +217,7 @@ fun YardHopMainApp() {
                             label = {
                                 Text(
                                     tab.title,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) EmeraldPrimary else TextSecondary
                                 )
@@ -190,9 +239,9 @@ fun YardHopMainApp() {
             when (selectedTab) {
                 NavigationTab.EXPLORE -> {
                     ExploreScreen(
-                        sales = sales,
+                        sales = allSales,
                         selectedSaleId = selectedSaleId,
-                        savedIds = savedIds,
+                        savedIds = effectiveSavedIds,
                         userLocation = userLocation,
                         cameraTarget = cameraTarget,
                         hasLocationPermission = hasLocationPermission,
@@ -205,42 +254,66 @@ fun YardHopMainApp() {
                             cameraTarget = UserCoordinates(sale.latitude, sale.longitude)
                             recenterTrigger += 1
                         },
-                        onToggleSave = { id ->
-                            savedIds = if (savedIds.contains(id)) savedIds - id else savedIds + id
+                        onToggleSave = handleToggleSave,
+                        onReportSale = { sale, reason ->
+                            val uid = currentUser?.uid
+                            if (uid == null) {
+                                Toast.makeText(context, "Sign in on Account tab to report listings.", Toast.LENGTH_SHORT).show()
+                                selectedTab = NavigationTab.ACCOUNT
+                            } else {
+                                scope.launch {
+                                    repository.reportSale(sale.id, uid, reason)
+                                    Toast.makeText(context, "Report submitted. Thank you for keeping YardHop safe!", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                         onNavigateToRoute = { selectedTab = NavigationTab.HOP_ROUTE },
-                        onNavigateToPost = { selectedTab = NavigationTab.POST_SALE }
+                        onNavigateToPost = {
+                            editingSale = null
+                            selectedTab = NavigationTab.POST_SALE
+                        }
                     )
                 }
                 NavigationTab.HOP_ROUTE -> {
                     HopRouteScreen(
-                        sales = sales,
-                        userLocation = userLocation
+                        sales = allSales,
+                        savedIds = effectiveSavedIds,
+                        userLocation = userLocation,
+                        onOptimizeClicked = {
+                            adMobManager.showInterstitial(AdPlacement.OPTIMIZE_ROUTE_INTERSTITIAL) {}
+                        }
                     )
                 }
                 NavigationTab.POST_SALE -> {
                     PostSaleScreen(
+                        currentUser = currentUser,
+                        editingSale = editingSale,
+                        repository = repository,
                         userLocation = userLocation,
                         hasLocationPermission = hasLocationPermission,
                         onRequestLocationPermission = requestLocationPermission,
-                        onDismiss = { selectedTab = NavigationTab.EXPLORE },
-                        onSalePublished = { newSale: SaleListing ->
-                            sales = listOf(newSale) + sales
+                        onRequireSignIn = { selectedTab = NavigationTab.ACCOUNT },
+                        onDismiss = {
+                            editingSale = null
+                            selectedTab = NavigationTab.EXPLORE
+                        },
+                        onSalePublished = { newSale ->
+                            editingSale = null
                             selectedSaleId = newSale.id
                             cameraTarget = UserCoordinates(newSale.latitude, newSale.longitude)
                             recenterTrigger += 1
-                            selectedTab = NavigationTab.EXPLORE
+                            adMobManager.showInterstitial(AdPlacement.POST_SALE_INTERSTITIAL) {
+                                selectedTab = NavigationTab.EXPLORE
+                            }
                         }
                     )
                 }
                 NavigationTab.SAVED -> {
                     SavedSalesScreen(
-                        sales = sales,
-                        savedIds = savedIds,
+                        sales = allSales,
+                        savedIds = effectiveSavedIds,
                         userLocation = userLocation,
-                        onToggleSave = { id ->
-                            savedIds = if (savedIds.contains(id)) savedIds - id else savedIds + id
-                        },
+                        onToggleSave = handleToggleSave,
                         onSelectOnMap = { sale ->
                             selectedSaleId = sale.id
                             cameraTarget = UserCoordinates(sale.latitude, sale.longitude)
@@ -248,6 +321,44 @@ fun YardHopMainApp() {
                             selectedTab = NavigationTab.EXPLORE
                         },
                         onNavigateToRoute = { selectedTab = NavigationTab.HOP_ROUTE }
+                    )
+                }
+                NavigationTab.ACCOUNT -> {
+                    val mySales = remember(liveFirestoreSales, currentUser?.uid) {
+                        val uid = currentUser?.uid
+                        if (uid != null) liveFirestoreSales.filter { it.hostUserId == uid } else emptyList()
+                    }
+                    AccountScreen(
+                        currentUser = currentUser,
+                        mySales = mySales,
+                        authManager = authManager,
+                        repository = repository,
+                        onEditSale = { sale ->
+                            editingSale = sale
+                            selectedTab = NavigationTab.POST_SALE
+                        },
+                        onDeleteSale = { sale ->
+                            scope.launch {
+                                repository.deleteSale(sale.id)
+                                Toast.makeText(context, "Listing deleted.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onBoostSale = { sale ->
+                            adMobManager.showRewarded(
+                                placement = AdPlacement.BOOST_SALE_REWARDED,
+                                onRewardEarned = { _, _ ->
+                                    scope.launch {
+                                        repository.boostSale(sale.id, durationHours = 2)
+                                        Toast.makeText(context, "⭐ Pin boosted to the top for 2 hours!", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                onAdDismissed = {}
+                            )
+                        },
+                        onNavigateToPost = {
+                            editingSale = null
+                            selectedTab = NavigationTab.POST_SALE
+                        }
                     )
                 }
             }

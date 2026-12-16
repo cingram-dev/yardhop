@@ -37,10 +37,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import com.ingram.yardhop.location.LocationHelper
 import com.ingram.yardhop.location.UserCoordinates
 import com.ingram.yardhop.ui.components.InteractiveMapView
 import com.ingram.yardhop.ui.state.SaleListing
+import com.ingram.yardhop.ui.state.SaleListingLogic
 import com.ingram.yardhop.ui.theme.*
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -71,6 +74,7 @@ fun ExploreScreen(
     onSaleSelected: (SaleListing) -> Unit,
     onFocusSaleOnMap: (SaleListing) -> Unit,
     onToggleSave: (String) -> Unit,
+    onReportSale: (SaleListing, String) -> Unit,
     onNavigateToRoute: () -> Unit,
     onNavigateToPost: () -> Unit
 ) {
@@ -84,6 +88,38 @@ fun ExploreScreen(
     var sortByNearest by remember { mutableStateOf(true) }
     var sheetState by remember { mutableStateOf(SheetState.EXPANDED) }
     var zoomDeltaTrigger by remember { mutableStateOf(0 to 0.0) }
+    var salePendingReport by remember { mutableStateOf<SaleListing?>(null) }
+
+    if (salePendingReport != null) {
+        val target = salePendingReport!!
+        val reasons = listOf("Wrong address or fake sale", "Sale already ended", "Prohibited items", "Spam or inappropriate")
+        AlertDialog(
+            onDismissRequest = { salePendingReport = null },
+            icon = { Icon(Icons.Default.Flag, contentDescription = null, tint = AmberDark) },
+            title = { Text("Report Listing", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Why are you reporting \"${target.title}\"?", fontSize = 13.sp, color = TextSecondary)
+                    reasons.forEach { reason ->
+                        OutlinedButton(
+                            onClick = {
+                                salePendingReport = null
+                                onReportSale(target, reason)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(reason, fontSize = 12.sp, color = TextPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { salePendingReport = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     // Continuous single-source-of-truth Y translation for the bottom sheet (0f = fully expanded)
     val sheetOffsetY = remember { Animatable(0f) }
@@ -130,27 +166,8 @@ fun ExploreScreen(
     )
 
     val filteredSales = remember(sales, searchQuery, selectedFilter, sortByNearest, userLocation) {
-        val matching = sales.filter { sale ->
-            val matchesQuery = searchQuery.isBlank() ||
-                sale.title.contains(searchQuery, ignoreCase = true) ||
-                sale.address.contains(searchQuery, ignoreCase = true) ||
-                sale.highlights.contains(searchQuery, ignoreCase = true) ||
-                sale.categories.any { it.contains(searchQuery, ignoreCase = true) }
-
-            val matchesFilter = selectedFilter == "All" ||
-                sale.categories.any { it.contains(selectedFilter, ignoreCase = true) } ||
-                (selectedFilter == "Today" && sale.status.contains("Open", ignoreCase = true))
-
-            matchesQuery && matchesFilter
-        }
-
-        if (sortByNearest && userLocation != null) {
-            matching.sortedBy {
-                LocationHelper.distanceMiles(userLocation.latitude, userLocation.longitude, it.latitude, it.longitude)
-            }
-        } else {
-            matching
-        }
+        val filtered = SaleListingLogic.filterSales(sales, searchQuery, selectedFilter)
+        SaleListingLogic.sortSales(filtered, userLocation, sortByNearest)
     }
 
     val selectedSale = filteredSales.firstOrNull { it.id == selectedSaleId }
@@ -688,7 +705,35 @@ fun ExploreScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Default.Schedule, contentDescription = null, tint = AmberSecondary, modifier = Modifier.size(16.dp))
-                                    Text(selectedSale.hours, fontSize = 13.sp, color = TextSecondary)
+                                    Text(selectedSale.hours, fontSize = 13.sp, color = TextSecondary, modifier = Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { salePendingReport = selectedSale },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.OutlinedFlag, contentDescription = "Report listing", tint = TextMuted, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+
+                                if (selectedSale.photoUrls.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        selectedSale.photoUrls.forEach { url ->
+                                            AsyncImage(
+                                                model = url,
+                                                contentDescription = "Sale item photo",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(72.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(CanvasBg)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(8.dp))

@@ -3,6 +3,7 @@ package com.ingram.yardhop.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ingram.yardhop.location.LocationHelper
@@ -29,18 +31,26 @@ import java.util.Locale
 @Composable
 fun HopRouteScreen(
     sales: List<SaleListing>,
-    userLocation: UserCoordinates?
+    savedIds: Set<String>,
+    userLocation: UserCoordinates?,
+    onOptimizeClicked: () -> Unit
 ) {
     val context = LocalContext.current
     var isOptimized by remember { mutableStateOf(false) }
+    var savedOnlyMode by remember { mutableStateOf(false) }
+    var visitedIds by remember { mutableStateOf(setOf<String>()) }
 
-    val orderedSales = remember(sales, userLocation, isOptimized) {
+    val baseSales = remember(sales, savedIds, savedOnlyMode) {
+        if (savedOnlyMode) sales.filter { savedIds.contains(it.id) } else sales
+    }
+
+    val orderedSales = remember(baseSales, userLocation, isOptimized) {
         if (isOptimized && userLocation != null) {
-            sales.sortedBy {
+            baseSales.sortedBy {
                 LocationHelper.distanceMiles(userLocation.latitude, userLocation.longitude, it.latitude, it.longitude)
             }
         } else {
-            sales
+            baseSales
         }
     }
 
@@ -63,6 +73,8 @@ fun HopRouteScreen(
         }
     }
 
+    val visitedCount = orderedSales.count { visitedIds.contains(it.id) }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
@@ -75,7 +87,7 @@ fun HopRouteScreen(
                             String.format(
                                 Locale.US,
                                 "%s • %d Stops • %.1f mi total",
-                                if (isOptimized) "⚡ Nearest-First Order" else "Saturday Route",
+                                if (isOptimized) "⚡ Nearest-First" else "Custom Route",
                                 orderedSales.size,
                                 totalMiles
                             ),
@@ -116,7 +128,10 @@ fun HopRouteScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
-                        onClick = { isOptimized = !isOptimized },
+                        onClick = {
+                            isOptimized = !isOptimized
+                            if (isOptimized) onOptimizeClicked()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp),
@@ -146,6 +161,43 @@ fun HopRouteScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Route source toggle: All Nearby vs Saved Only
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { savedOnlyMode = false },
+                    color = if (!savedOnlyMode) EmeraldPrimary else SurfaceWhite,
+                    border = if (!savedOnlyMode) null else androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        "All Nearby (${sales.size})",
+                        color = if (!savedOnlyMode) SurfaceWhite else TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { savedOnlyMode = true },
+                    color = if (savedOnlyMode) EmeraldPrimary else SurfaceWhite,
+                    border = if (savedOnlyMode) null else androidx.compose.foundation.BorderStroke(1.dp, BorderStroke),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        "Saved Only (${sales.count { savedIds.contains(it.id) }})",
+                        color = if (savedOnlyMode) SurfaceWhite else TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            // Progress Bar Card
             Surface(
                 color = SurfaceWhite,
                 shape = RoundedCornerShape(12.dp),
@@ -166,13 +218,13 @@ fun HopRouteScreen(
                                 .background(EmeraldPrimary),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("1", color = SurfaceWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("$visitedCount", color = SurfaceWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                        Text("Stop 1 of ${orderedSales.size} • Ready to Roll", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("$visitedCount of ${orderedSales.size} stops visited", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Surface(color = EmeraldLight, shape = RoundedCornerShape(999.dp)) {
                         Text(
-                            "Live Hop",
+                            if (visitedCount == orderedSales.size && orderedSales.isNotEmpty()) "Tour Done!" else "Live Hop",
                             color = EmeraldDark,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -182,20 +234,46 @@ fun HopRouteScreen(
                 }
             }
 
-            orderedSales.forEachIndexed { index, sale ->
-                val isNext = index == 0
-                val distText = LocationHelper.formatDistance(userLocation, sale.latitude, sale.longitude)
-                RouteStopCard(
-                    sale = sale,
-                    index = index + 1,
-                    isNext = isNext,
-                    distanceText = distText,
-                    onNavigate = {
-                        val uri = Uri.parse("geo:${sale.latitude},${sale.longitude}?q=${sale.latitude},${sale.longitude}(${Uri.encode(sale.title)})")
-                        val mapIntent = Intent(Intent.ACTION_VIEW, uri)
-                        context.startActivity(mapIntent)
+            if (orderedSales.isEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.BookmarkBorder, contentDescription = null, tint = TextMuted, modifier = Modifier.size(36.dp))
+                        Text("No Saved Stops Yet", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Bookmark sales on the Explore map or switch to All Nearby.", fontSize = 12.sp, color = TextSecondary)
                     }
-                )
+                }
+            } else {
+                val firstUnvisitedIdx = orderedSales.indexOfFirst { !visitedIds.contains(it.id) }
+                orderedSales.forEachIndexed { index, sale ->
+                    val isVisited = visitedIds.contains(sale.id)
+                    val isNext = index == firstUnvisitedIdx
+                    val distText = LocationHelper.formatDistance(userLocation, sale.latitude, sale.longitude)
+                    RouteStopCard(
+                        sale = sale,
+                        index = index + 1,
+                        isNext = isNext,
+                        isVisited = isVisited,
+                        distanceText = distText,
+                        onToggleVisited = {
+                            visitedIds = if (isVisited) visitedIds - sale.id else visitedIds + sale.id
+                        },
+                        onNavigate = {
+                            val uri = Uri.parse("geo:${sale.latitude},${sale.longitude}?q=${sale.latitude},${sale.longitude}(${Uri.encode(sale.title)})")
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        }
+                    )
+                }
             }
         }
     }
@@ -206,12 +284,14 @@ fun RouteStopCard(
     sale: SaleListing,
     index: Int,
     isNext: Boolean,
+    isVisited: Boolean,
     distanceText: String,
+    onToggleVisited: () -> Unit,
     onNavigate: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+        colors = CardDefaults.cardColors(containerColor = if (isVisited) CanvasBg else SurfaceWhite),
         shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(
             if (isNext) 2.dp else 1.dp,
@@ -231,16 +311,19 @@ fun RouteStopCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isNext) EmeraldPrimary else AmberSecondary,
+                        color = when {
+                            isVisited -> TextMuted
+                            isNext -> EmeraldPrimary
+                            else -> AmberSecondary
+                        },
                         modifier = Modifier.size(26.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "$index",
-                                color = SurfaceWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
+                            if (isVisited) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = SurfaceWhite, modifier = Modifier.size(16.dp))
+                            } else {
+                                Text("$index", color = SurfaceWhite, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                     }
                     if (isNext) {
@@ -258,24 +341,27 @@ fun RouteStopCard(
                     }
                 }
 
-                Surface(color = CanvasBg, shape = RoundedCornerShape(999.dp)) {
+                TextButton(
+                    onClick = onToggleVisited,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
                     Text(
-                        sale.status,
+                        if (isVisited) "Visited ✓" else "Mark Visited",
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.Bold,
+                        color = if (isVisited) EmeraldDark else TextSecondary
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = sale.title,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = TextPrimary
+                color = if (isVisited) TextMuted else TextPrimary,
+                textDecoration = if (isVisited) TextDecoration.LineThrough else TextDecoration.None
             )
             Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -283,29 +369,8 @@ fun RouteStopCard(
                 Text(sale.address, fontSize = 13.sp, color = TextSecondary)
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                sale.categories.take(3).forEach { cat ->
-                    Surface(
-                        color = CanvasBg,
-                        shape = RoundedCornerShape(6.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-                    ) {
-                        Text(
-                            cat,
-                            fontSize = 11.sp,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
             Button(
                 onClick = onNavigate,
                 modifier = Modifier
