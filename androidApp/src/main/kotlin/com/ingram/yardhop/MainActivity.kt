@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,6 +35,7 @@ import com.ingram.yardhop.location.UserCoordinates
 import com.ingram.yardhop.ui.ads.AndroidAdMobManager
 import com.ingram.yardhop.ui.ads.BannerAdView
 import com.ingram.yardhop.ui.screens.AccountScreen
+import com.ingram.yardhop.ui.screens.AuthGateScreen
 import com.ingram.yardhop.ui.screens.ExploreScreen
 import com.ingram.yardhop.ui.screens.HopRouteScreen
 import com.ingram.yardhop.ui.screens.PostSaleScreen
@@ -86,31 +86,54 @@ enum class NavigationTab(
 @Composable
 fun YardHopMainApp() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     val authManager = remember { AuthManager() }
     val repository = remember { FirestoreSaleRepository() }
     val adMobManager = remember(context) { AndroidAdMobManager(context) }
 
-    var selectedTab by remember { mutableStateOf(NavigationTab.EXPLORE) }
-    var previousNonAuthTab by remember { mutableStateOf(NavigationTab.EXPLORE) }
-    var editingSale by remember { mutableStateOf<SaleListing?>(null) }
-
-    LaunchedEffect(selectedTab) {
-        if (selectedTab != NavigationTab.ACCOUNT) {
-            previousNonAuthTab = selectedTab
-        }
-    }
-
     // Auth state observed in real time from Firebase Auth
     val currentUser: AuthUser? by authManager.observeAuthState().collectAsState(initial = authManager.currentUser())
 
-    LaunchedEffect(currentUser) {
+    LaunchedEffect(currentUser?.uid) {
         try {
             FirebaseCrashlytics.getInstance().setUserId(currentUser?.uid ?: "guest")
         } catch (_: Exception) {
         }
     }
+
+    val signedInUser = currentUser
+    if (signedInUser == null) {
+        // Mandatory authentication gate: users must sign in or create an account before accessing the app.
+        Scaffold(containerColor = CanvasBg) { innerPadding ->
+            AuthGateScreen(
+                authManager = authManager,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+        }
+    } else {
+        YardHopAuthenticatedApp(
+            currentUser = signedInUser,
+            authManager = authManager,
+            repository = repository,
+            adMobManager = adMobManager
+        )
+    }
+}
+
+@Composable
+private fun YardHopAuthenticatedApp(
+    currentUser: AuthUser,
+    authManager: AuthManager,
+    repository: FirestoreSaleRepository,
+    adMobManager: AndroidAdMobManager
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var selectedTab by remember { mutableStateOf(NavigationTab.EXPLORE) }
+    var editingSale by remember { mutableStateOf<SaleListing?>(null) }
 
     // Location & Permission State
     var hasLocationPermission by remember {
@@ -130,13 +153,9 @@ fun YardHopMainApp() {
     }
 
     var selectedSaleId by remember { mutableStateOf<String?>(null) }
-    var localSavedIds by remember { mutableStateOf(setOf("demo-1")) }
-    val cloudSavedIds by remember(currentUser?.uid) {
-        val uid = currentUser?.uid
-        if (uid != null) repository.observeBookmarks(uid) else kotlinx.coroutines.flow.flowOf(emptySet())
+    val savedIds by remember(currentUser.uid) {
+        repository.observeBookmarks(currentUser.uid)
     }.collectAsState(initial = emptySet())
-
-    val effectiveSavedIds = if (currentUser != null) cloudSavedIds else localSavedIds
 
     val refreshUserLocation = {
         LocationHelper.fetchCurrentLocation(
@@ -173,7 +192,7 @@ fun YardHopMainApp() {
         )
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(currentUser.uid) {
         if (hasLocationPermission) {
             refreshUserLocation()
         } else {
@@ -182,67 +201,53 @@ fun YardHopMainApp() {
     }
 
     val handleToggleSave: (String) -> Unit = { saleId ->
-        val uid = currentUser?.uid
-        val currentlySaved = effectiveSavedIds.contains(saleId)
-        if (uid != null) {
-            scope.launch {
-                repository.setBookmark(uid, saleId, !currentlySaved)
-            }
-        } else {
-            localSavedIds = if (currentlySaved) localSavedIds - saleId else localSavedIds + saleId
+        val currentlySaved = savedIds.contains(saleId)
+        scope.launch {
+            repository.setBookmark(currentUser.uid, saleId, !currentlySaved)
         }
     }
 
-    val isShowingAuthScreen = selectedTab == NavigationTab.ACCOUNT && currentUser == null
-
-    BackHandler(enabled = isShowingAuthScreen) {
-        selectedTab = previousNonAuthTab
-    }
-
     Scaffold(
-        containerColor = if (isShowingAuthScreen) CanvasBg else SurfaceWhite,
+        containerColor = SurfaceWhite,
         bottomBar = {
-            if (!isShowingAuthScreen) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(SurfaceWhite)
-                ) {
-                    BannerAdView(modifier = Modifier.fillMaxWidth())
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceWhite)
+            ) {
+                BannerAdView(modifier = Modifier.fillMaxWidth())
 
-                    NavigationBar(
-                        containerColor = SurfaceWhite,
-                        tonalElevation = 8.dp
-                    ) {
-                        NavigationTab.entries.forEach { tab ->
-                            val isSelected = selectedTab == tab
-                            NavigationBarItem(
-                                selected = isSelected,
-                                onClick = {
-                                    if (tab != NavigationTab.POST_SALE) editingSale = null
-                                    if (tab != NavigationTab.ACCOUNT) previousNonAuthTab = tab
-                                    selectedTab = tab
-                                },
-                                icon = {
-                                    Icon(
-                                        if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.title,
-                                        tint = if (isSelected) EmeraldPrimary else TextSecondary
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        tab.title,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) EmeraldPrimary else TextSecondary
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = EmeraldLight
+                NavigationBar(
+                    containerColor = SurfaceWhite,
+                    tonalElevation = 8.dp
+                ) {
+                    NavigationTab.entries.forEach { tab ->
+                        val isSelected = selectedTab == tab
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = {
+                                if (tab != NavigationTab.POST_SALE) editingSale = null
+                                selectedTab = tab
+                            },
+                            icon = {
+                                Icon(
+                                    if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.title,
+                                    tint = if (isSelected) EmeraldPrimary else TextSecondary
                                 )
+                            },
+                            label = {
+                                Text(
+                                    tab.title,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) EmeraldPrimary else TextSecondary
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = EmeraldLight
                             )
-                        }
+                        )
                     }
                 }
             }
@@ -258,7 +263,7 @@ fun YardHopMainApp() {
                     ExploreScreen(
                         sales = allSales,
                         selectedSaleId = selectedSaleId,
-                        savedIds = effectiveSavedIds,
+                        savedIds = savedIds,
                         userLocation = userLocation,
                         cameraTarget = cameraTarget,
                         hasLocationPermission = hasLocationPermission,
@@ -273,15 +278,9 @@ fun YardHopMainApp() {
                         },
                         onToggleSave = handleToggleSave,
                         onReportSale = { sale, reason ->
-                            val uid = currentUser?.uid
-                            if (uid == null) {
-                                Toast.makeText(context, "Sign in on Account tab to report listings.", Toast.LENGTH_SHORT).show()
-                                selectedTab = NavigationTab.ACCOUNT
-                            } else {
-                                scope.launch {
-                                    repository.reportSale(sale.id, uid, reason)
-                                    Toast.makeText(context, "Report submitted. Thank you for keeping YardHop safe!", Toast.LENGTH_SHORT).show()
-                                }
+                            scope.launch {
+                                repository.reportSale(sale.id, currentUser.uid, reason)
+                                Toast.makeText(context, "Report submitted. Thank you for keeping YardHop safe!", Toast.LENGTH_SHORT).show()
                             }
                         },
                         onNavigateToRoute = { selectedTab = NavigationTab.HOP_ROUTE },
@@ -294,7 +293,7 @@ fun YardHopMainApp() {
                 NavigationTab.HOP_ROUTE -> {
                     HopRouteScreen(
                         sales = allSales,
-                        savedIds = effectiveSavedIds,
+                        savedIds = savedIds,
                         userLocation = userLocation,
                         onOptimizeClicked = {
                             adMobManager.showInterstitial(AdPlacement.OPTIMIZE_ROUTE_INTERSTITIAL) {}
@@ -328,7 +327,7 @@ fun YardHopMainApp() {
                 NavigationTab.SAVED -> {
                     SavedSalesScreen(
                         sales = allSales,
-                        savedIds = effectiveSavedIds,
+                        savedIds = savedIds,
                         userLocation = userLocation,
                         onToggleSave = handleToggleSave,
                         onSelectOnMap = { sale ->
@@ -341,9 +340,8 @@ fun YardHopMainApp() {
                     )
                 }
                 NavigationTab.ACCOUNT -> {
-                    val mySales = remember(liveFirestoreSales, currentUser?.uid) {
-                        val uid = currentUser?.uid
-                        if (uid != null) liveFirestoreSales.filter { it.hostUserId == uid } else emptyList()
+                    val mySales = remember(liveFirestoreSales, currentUser.uid) {
+                        liveFirestoreSales.filter { it.hostUserId == currentUser.uid }
                     }
                     AccountScreen(
                         currentUser = currentUser,
@@ -375,9 +373,6 @@ fun YardHopMainApp() {
                         onNavigateToPost = {
                             editingSale = null
                             selectedTab = NavigationTab.POST_SALE
-                        },
-                        onDismissAuth = {
-                            selectedTab = previousNonAuthTab
                         }
                     )
                 }
