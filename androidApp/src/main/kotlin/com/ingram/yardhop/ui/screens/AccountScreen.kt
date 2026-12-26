@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
@@ -48,7 +49,8 @@ fun AccountScreen(
     onEditSale: (SaleListing) -> Unit,
     onDeleteSale: (SaleListing) -> Unit,
     onBoostSale: (SaleListing) -> Unit,
-    onNavigateToPost: () -> Unit
+    onNavigateToPost: () -> Unit,
+    onDismissAuth: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,16 +157,20 @@ fun AccountScreen(
                 cursorColor = EmeraldPrimary
             )
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .background(CanvasBg)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 28.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 28.dp, end = 28.dp, top = 56.dp, bottom = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 // Compact brand emblem
@@ -429,6 +435,20 @@ fun AccountScreen(
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                IconButton(
+                    onClick = onDismissAuth,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
             }
         } else {
             Column(

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -92,7 +93,14 @@ fun YardHopMainApp() {
     val adMobManager = remember(context) { AndroidAdMobManager(context) }
 
     var selectedTab by remember { mutableStateOf(NavigationTab.EXPLORE) }
+    var previousNonAuthTab by remember { mutableStateOf(NavigationTab.EXPLORE) }
     var editingSale by remember { mutableStateOf<SaleListing?>(null) }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != NavigationTab.ACCOUNT) {
+            previousNonAuthTab = selectedTab
+        }
+    }
 
     // Auth state observed in real time from Firebase Auth
     val currentUser: AuthUser? by authManager.observeAuthState().collectAsState(initial = authManager.currentUser())
@@ -185,47 +193,56 @@ fun YardHopMainApp() {
         }
     }
 
-    Scaffold(
-        containerColor = SurfaceWhite,
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(SurfaceWhite)
-            ) {
-                BannerAdView(modifier = Modifier.fillMaxWidth())
+    val isShowingAuthScreen = selectedTab == NavigationTab.ACCOUNT && currentUser == null
 
-                NavigationBar(
-                    containerColor = SurfaceWhite,
-                    tonalElevation = 8.dp
+    BackHandler(enabled = isShowingAuthScreen) {
+        selectedTab = previousNonAuthTab
+    }
+
+    Scaffold(
+        containerColor = if (isShowingAuthScreen) CanvasBg else SurfaceWhite,
+        bottomBar = {
+            if (!isShowingAuthScreen) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceWhite)
                 ) {
-                    NavigationTab.entries.forEach { tab ->
-                        val isSelected = selectedTab == tab
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = {
-                                if (tab != NavigationTab.POST_SALE) editingSale = null
-                                selectedTab = tab
-                            },
-                            icon = {
-                                Icon(
-                                    if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = tab.title,
-                                    tint = if (isSelected) EmeraldPrimary else TextSecondary
+                    BannerAdView(modifier = Modifier.fillMaxWidth())
+
+                    NavigationBar(
+                        containerColor = SurfaceWhite,
+                        tonalElevation = 8.dp
+                    ) {
+                        NavigationTab.entries.forEach { tab ->
+                            val isSelected = selectedTab == tab
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = {
+                                    if (tab != NavigationTab.POST_SALE) editingSale = null
+                                    if (tab != NavigationTab.ACCOUNT) previousNonAuthTab = tab
+                                    selectedTab = tab
+                                },
+                                icon = {
+                                    Icon(
+                                        if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.title,
+                                        tint = if (isSelected) EmeraldPrimary else TextSecondary
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        tab.title,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) EmeraldPrimary else TextSecondary
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    indicatorColor = EmeraldLight
                                 )
-                            },
-                            label = {
-                                Text(
-                                    tab.title,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) EmeraldPrimary else TextSecondary
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = EmeraldLight
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -358,6 +375,9 @@ fun YardHopMainApp() {
                         onNavigateToPost = {
                             editingSale = null
                             selectedTab = NavigationTab.POST_SALE
+                        },
+                        onDismissAuth = {
+                            selectedTab = previousNonAuthTab
                         }
                     )
                 }
