@@ -1,9 +1,10 @@
 # Meta Ads (Facebook & Instagram) Manifest: YardHop
 
 ## 1. Campaign Structure
+- **Platform:** Android Only — Google Play (`com.ingram.yardhop`)
 - **Campaign Objective:** App Promotion (Advantage+ App Campaigns)
 - **Placements:** Instagram Feed, Instagram Reels, Instagram Stories, Facebook Feed, Facebook Marketplace
-- **Destination:** Smart Store Routing (`https://garage-sales-3202d.web.app/play` or `https://garage-sales-3202d.web.app/ios`)
+- **Destination:** `https://garage-sales-3202d.web.app/play`
 
 ---
 
@@ -29,5 +30,9 @@
 
 | Placement | Ratio | Dimensions | File Location | Key Composition |
 | :--- | :--- | :--- | :--- | :--- |
-| **Feed (IG/FB)** | 1:1 | `1080 x 1080` | `marketing/ad-assets/meta_feed_1080x1080.png` | Centered phone mockup with map pins, vibrant emerald badge, clear headline |
-| **Stories & Reels** | 9:16 | `1080 x 1920` | `marketing/ad-assets/meta_story_reels_1080x1920.png` | Native 9:16 vertical layout, safe zones respected |
+| **Feed (IG/FB)** | 1:1 | `1080 x 1080` | `marketing/ad-assets/meta_feed_1080x1080.png` | Dual-phone showcase (Live Map + Hop Route), vibrant emerald badge, Google Play CTA |
+| **Stories & Reels** | 9:16 | `1080 x 1920` | `marketing/ad-assets/meta_story_reels_1080x1920.png` | Native 9:16 vertical layout, safe zones respected, Google Play CTA |
+| **Carousel Card 1** | 1:1 | `1080 x 1080` | `marketing/ad-assets/carousel_card_1.png` | Live Sale Map — spot active neighborhood garage & estate sales |
+| **Carousel Card 2** | 1:1 | `1080 x 1080` | `marketing/ad-assets/carousel_card_2.png` | Weekend Hop Route — turn 4 stops into one optimized route |
+| **Carousel Card 3** | 1:1 | `1080 x 1080` | `marketing/ad-assets/carousel_card_3.png` | Filter & Compare — Cash, Venmo & Zelle badges + list sorting |
+| **Carousel Card 4** | 1:1 | `1080 x 1080` | `marketing/ad-assets/carousel_card_4.png` | 60-Second Posting — drop your pin free on Google Play |

@@ -2,11 +2,11 @@
 
 ## 1. Campaign Metadata
 - **App Name:** YardHop: Garage Sale Finder
+- **Platform:** Android Only — Google Play (January Launch)
 - **Package ID (Android):** `com.ingram.yardhop`
-- **App Store ID (iOS):** `com.ingram.yardhop`
 - **Target Audience:** Bargain hunters, thrift & vintage collectors, DIY/home improvers, local community families (Ages 22–65)
 - **Campaign Objective:** Target CPA / Install Volume (tCPA)
-- **Deep Link / Tracking:** `https://garage-sales-3202d.web.app/play` & `https://garage-sales-3202d.web.app/ios`
+- **Deep Link / Tracking:** `https://garage-sales-3202d.web.app/play`
 
 ---
 
@@ -24,7 +24,7 @@
 2. `Turn chaotic Saturday treasure hunts into organized multi-stop routes with real-time ETAs.` (88 chars)
 3. `Hosting a yard sale? Snap photos and broadcast your sale to 300+ neighbors in 60 seconds.` (88 chars)
 4. `See accepted payments (Cash, Venmo, Zelle) and opening hours before you start driving.` (86 chars)
-5. `Download free today on Google Play and Apple TestFlight. Happy hopping!` (70 chars)
+5. `Download free today on Google Play and plan your next Saturday hunt. Happy hopping!` (83 chars)
 
 ---
 
