@@ -2,14 +2,22 @@ package com.ingram.yardhop.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke as FoundationBorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,7 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ingram.yardhop.data.AuthManager
@@ -46,6 +57,7 @@ fun AccountScreen(
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -115,168 +127,344 @@ fun AccountScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp),
+        containerColor = CanvasBg,
         topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0.dp),
-                title = {
-                    Text(
-                        if (currentUser != null) "My Account & Sales" else "Sign In to YardHop",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceWhite)
-            )
+            if (currentUser != null) {
+                TopAppBar(
+                    windowInsets = WindowInsets(0.dp),
+                    title = {
+                        Text(
+                            "My Account & Sales",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceWhite)
+                )
+            }
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(CanvasBg)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            statusMessage?.let { msg ->
+        if (currentUser == null) {
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = EmeraldPrimary,
+                unfocusedBorderColor = BorderStroke,
+                focusedContainerColor = SurfaceWhite,
+                unfocusedContainerColor = SurfaceWhite,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                cursorColor = EmeraldPrimary
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(CanvasBg)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 28.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Compact brand emblem
                 Surface(
+                    shape = CircleShape,
                     color = EmeraldLight,
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldPrimary)
+                    border = FoundationBorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.25f)),
+                    modifier = Modifier.size(60.dp)
                 ) {
-                    Text(msg, color = EmeraldDark, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(12.dp))
-                }
-            }
-
-            errorMessage?.let { err ->
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(err, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
-                }
-            }
-
-            if (currentUser == null) {
-                // Sign In / Sign Up Form Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                    shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            if (isSignUpMode) "Create a Free Neighbor Account" else "Welcome Back, Neighbor",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 17.sp,
-                            color = TextPrimary
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Storefront,
+                            contentDescription = "YardHop",
+                            tint = EmeraldPrimary,
+                            modifier = Modifier.size(28.dp)
                         )
-                        Text(
-                            "Sign in to publish live garage sales visible to everyone on the map, edit or boost your listings, and sync saved sales across devices.",
-                            fontSize = 13.sp,
-                            color = TextSecondary
-                        )
-
-                        if (isSignUpMode) {
-                            OutlinedTextField(
-                                value = displayName,
-                                onValueChange = { displayName = it },
-                                label = { Text("Your Name") },
-                                placeholder = { Text("e.g., Sarah H.") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            label = { Text("Email Address") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            label = { Text("Password") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-
-                        Button(
-                            onClick = {
-                                if (email.isBlank() || password.length < 6) {
-                                    errorMessage = "Enter a valid email and a password of at least 6 characters."
-                                    return@Button
-                                }
-                                isBusy = true
-                                errorMessage = null
-                                statusMessage = null
-                                scope.launch {
-                                    val result = if (isSignUpMode) {
-                                        authManager.signUpWithEmail(displayName, email, password)
-                                    } else {
-                                        authManager.signInWithEmail(email, password)
-                                    }
-                                    isBusy = false
-                                    result.onSuccess {
-                                        statusMessage = "Signed in as ${it.displayName}!"
-                                        password = ""
-                                    }.onFailure { err ->
-                                        errorMessage = err.localizedMessage ?: "Authentication failed."
-                                    }
-                                }
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
-                        ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(color = SurfaceWhite, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                            } else {
-                                Text(
-                                    if (isSignUpMode) "Create Free Account" else "Sign In",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-
-                        TextButton(
-                            onClick = {
-                                isSignUpMode = !isSignUpMode
-                                errorMessage = null
-                            },
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text(
-                                if (isSignUpMode) "Already have an account? Sign In" else "New to YardHop? Create an Account",
-                                color = EmeraldDark,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
                     }
                 }
-            } else {
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = if (isSignUpMode) "Create Account" else "Welcome Back",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 26.sp,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (isSignUpMode) "Join YardHop to post garage sales" else "Sign in to YardHop",
+                    fontSize = 14.sp,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(26.dp))
+
+                statusMessage?.let { msg ->
+                    Surface(
+                        color = EmeraldLight,
+                        shape = RoundedCornerShape(12.dp),
+                        border = FoundationBorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Text(
+                            text = msg,
+                            color = EmeraldDark,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                errorMessage?.let { err ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (isSignUpMode) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it; errorMessage = null },
+                        placeholder = { Text("Your Name", color = TextMuted) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Person, contentDescription = null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it; errorMessage = null },
+                    placeholder = { Text("Email", color = TextMuted) },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Email, contentDescription = null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; errorMessage = null },
+                    placeholder = { Text("Password", color = TextMuted) },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = TextMuted, modifier = Modifier.size(20.dp))
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = fieldColors
+                )
+
+                if (!isSignUpMode) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Text(
+                            text = "Forgot password?",
+                            color = EmeraldDark,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable(enabled = !isBusy) {
+                                if (email.isBlank()) {
+                                    errorMessage = "Enter your email first to reset your password."
+                                    statusMessage = null
+                                } else {
+                                    isBusy = true
+                                    errorMessage = null
+                                    statusMessage = null
+                                    scope.launch {
+                                        val res = authManager.sendPasswordReset(email)
+                                        isBusy = false
+                                        res.onSuccess {
+                                            statusMessage = "Password reset link sent to ${email.trim()}."
+                                        }.onFailure { err ->
+                                            errorMessage = err.localizedMessage ?: "Could not send password reset email."
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Button(
+                    onClick = {
+                        if (email.isBlank() || password.length < 6) {
+                            errorMessage = "Enter a valid email and a password of at least 6 characters."
+                            return@Button
+                        }
+                        isBusy = true
+                        errorMessage = null
+                        statusMessage = null
+                        scope.launch {
+                            val result = if (isSignUpMode) {
+                                authManager.signUpWithEmail(displayName, email, password)
+                            } else {
+                                authManager.signInWithEmail(email, password)
+                            }
+                            isBusy = false
+                            result.onSuccess {
+                                statusMessage = "Signed in as ${it.displayName}!"
+                                password = ""
+                            }.onFailure { err ->
+                                errorMessage = err.localizedMessage ?: "Authentication failed."
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            color = SurfaceWhite,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Text(
+                            text = if (isSignUpMode) "Create Account" else "Sign In",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isSignUpMode) "Already have an account? " else "Don't have an account? ",
+                        color = TextSecondary,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = if (isSignUpMode) "Sign In" else "Sign Up",
+                        color = EmeraldDark,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            isSignUpMode = !isSignUpMode
+                            errorMessage = null
+                            statusMessage = null
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Privacy Policy",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://garage-sales-3202d.web.app/privacy")))
+                        }
+                    )
+                    Text("  ·  ", color = TextMuted, fontSize = 12.sp)
+                    Text(
+                        text = "Terms of Service",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://garage-sales-3202d.web.app/terms")))
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(CanvasBg)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                statusMessage?.let { msg ->
+                    Surface(
+                        color = EmeraldLight,
+                        shape = RoundedCornerShape(12.dp),
+                        border = FoundationBorderStroke(1.dp, EmeraldPrimary)
+                    ) {
+                        Text(msg, color = EmeraldDark, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(12.dp))
+                    }
+                }
+
+                errorMessage?.let { err ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(err, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
+                    }
+                }
+
                 // Signed-In Profile Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                     shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                    border = FoundationBorderStroke(1.dp, BorderStroke)
                 ) {
                     Row(
                         modifier = Modifier
@@ -332,7 +520,7 @@ fun AccountScreen(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                         shape = RoundedCornerShape(16.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
+                        border = FoundationBorderStroke(1.dp, BorderStroke)
                     ) {
                         Column(
                             modifier = Modifier
@@ -353,7 +541,7 @@ fun AccountScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
                             shape = RoundedCornerShape(16.dp),
-                            border = androidx.compose.foundation.BorderStroke(
+                            border = FoundationBorderStroke(
                                 if (boosted) 1.5.dp else 1.dp,
                                 if (boosted) AmberSecondary else BorderStroke
                             )
@@ -416,43 +604,41 @@ fun AccountScreen(
                         }
                     }
                 }
-            }
 
-            // Legal & Privacy Card (Always accessible for store compliance)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderStroke)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Legal & Privacy", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextMuted)
-                    TextButton(
-                        onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://garage-sales-3202d.web.app/privacy")))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
-                    ) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Privacy Policy", color = TextPrimary, fontSize = 13.sp)
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                // Legal & Privacy Card (Signed-In)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    shape = RoundedCornerShape(16.dp),
+                    border = FoundationBorderStroke(1.dp, BorderStroke)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Legal & Privacy", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextMuted)
+                        TextButton(
+                            onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://garage-sales-3202d.web.app/privacy")))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Privacy Policy", color = TextPrimary, fontSize = 13.sp)
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                            }
                         }
-                    }
-                    TextButton(
-                        onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://garage-sales-3202d.web.app/terms")))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
-                    ) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Terms of Service", color = TextPrimary, fontSize = 13.sp)
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                        TextButton(
+                            onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://garage-sales-3202d.web.app/terms")))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Terms of Service", color = TextPrimary, fontSize = 13.sp)
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                            }
                         }
-                    }
 
-                    if (currentUser != null) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = BorderStroke)
                         TextButton(
                             onClick = { showDeleteAccountDialog = true },

@@ -48,6 +48,10 @@ class AuthManager(
         auth.signOut()
     }
 
+    suspend fun sendPasswordReset(email: String): Result<Unit> = runCatching {
+        auth.sendPasswordResetEmail(email.trim()).await()
+    }
+
     suspend fun deleteAccountAndAllData(repository: FirestoreSaleRepository): Result<Unit> = runCatching {
         val user = auth.currentUser ?: error("Not signed in")
         repository.deleteAllUserData(user.uid)
