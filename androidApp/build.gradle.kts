@@ -35,14 +35,14 @@ val releaseRewardedId = admobProperties.getProperty("ADMOB_REWARDED_ID") ?: test
 
 android {
     namespace = "com.ingram.yardhop"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.ingram.yardhop"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 13
-        versionName = "2.3"
+        targetSdk = 36
+        versionCode = 14
+        versionName = "2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
